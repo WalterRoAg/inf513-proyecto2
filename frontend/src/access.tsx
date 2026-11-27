@@ -19,7 +19,8 @@ export function Access({ register = false }: { register?: boolean }) {
   const action = useAction()
   if (perfil) {
     const returnTo = (location.state as { from?: string } | null)?.from
-    const authorized = menu.some(item => item.ruta_frontend === returnTo)
+    const path = typeof returnTo === 'string' ? returnTo.split('?')[0] : null
+    const authorized = menu.some(item => item.ruta_frontend === path)
     return <Navigate to={authorized ? returnTo! : menu[0]?.ruta_frontend || '/convocatorias'} replace />
   }
   return <section className="access card">

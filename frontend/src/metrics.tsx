@@ -53,7 +53,8 @@ export function Dashboard() {
 
 const filters: Field[] = [['accion', 'Acción'], ['entidad', 'Entidad'], ['ip_origen', 'Dirección IP'],
   ['usuario_ci', 'CI'], ['q', 'Buscar en auditoría'], ['fecha_desde', 'Desde'], ['fecha_hasta', 'Hasta']]
-  .map(([name, title]) => ({ name, label: title, optional: true, type: name.startsWith('fecha') ? 'date' : 'text' }))
+  .map(([name, title]) => ({ name, label: title, optional: true, type: name.startsWith('fecha') ? 'date' : 'text',
+    example: name === 'q' ? 'LOGIN_FAIL o /api/postulaciones' : undefined }))
 
 export function Auditoria() {
   const [filter, setFilter] = useState<Row>({ page: 1 })

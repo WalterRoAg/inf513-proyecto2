@@ -19,6 +19,26 @@ class Cobros
     public function procesar(Request $request, array $entrada, ?int $cuotaId = null): array
     {
         $intento = $this->reservar($request, $entrada, $cuotaId);
+
+        return $this->ejecutar($request, $intento);
+    }
+
+    public function verificarCheckout(Request $request, string $id, ?string $sesion, bool $cancelar = false, bool $webhook = false): array
+    {
+        $intento = DB::table('intento_cobro')->where('id', $id)->firstOrFail();
+        if (!$webhook) {
+            AccesoAcademico::permiso($request, $intento->actor_ci === $request->user()->ci);
+        }
+        $datos = json_decode($intento->datos, true, flags: JSON_THROW_ON_ERROR);
+        abort_unless(isset($datos['retorno_checkout']), 409, 'Este intento no corresponde a Stripe Checkout.');
+        abort_if($sesion && isset($datos['sesion_checkout']) && $sesion !== $datos['sesion_checkout'], 409,
+            'La sesión de Stripe no corresponde al intento.');
+
+        return $this->ejecutar($request, $intento, true, $sesion, $cancelar);
+    }
+
+    private function ejecutar(Request $request, object $intento, bool $verificar = false, ?string $sesion = null, bool $cancelar = false): array
+    {
         if (in_array($intento->estado, ['CONFIRMADO', 'FALLIDO'], true)) {
             return $this->respuesta($intento);
         }
@@ -27,7 +47,12 @@ class Cobros
             return $this->respuesta($intento);
         }
         $datos = json_decode($intento->datos, true, flags: JSON_THROW_ON_ERROR);
-        $resultado = $intento->modo === 'simulated' ? $this->stripe->simular($intento, $datos) : $this->consultarProveedor($intento, $datos);
+        $resultado = match (true) {
+            isset($datos['retorno_checkout']) => $this->checkout($intento, $datos, $verificar, $sesion, $cancelar),
+            $intento->modo === 'simulated' => $this->stripe->simular($intento, $datos),
+            default => $this->consultarProveedor($intento, $datos),
+        };
+        $generacion = $intento->generacion;
         try {
             $intento = $this->finalizar($request, $intento, $datos, $resultado);
         } catch (\Illuminate\Database\QueryException $error) {
@@ -35,6 +60,10 @@ class Cobros
                 'intento' => $intento->id, 'estado_sql' => (string) $error->getCode(),
             ]);
             abort(409, 'El pago está pendiente de conciliación.');
+        }
+
+        if ($intento->estado === 'PENDIENTE' && $intento->generacion === $generacion && isset($resultado['checkout_url'])) {
+            return ['estado' => 'CHECKOUT_PENDIENTE', 'intento' => $intento->id, 'checkout_url' => $resultado['checkout_url']];
         }
 
         return $this->respuesta($intento);
@@ -89,16 +118,20 @@ class Cobros
                     $ultima = $total - $centavos * ($numero - 1);
                     abort_if($centavos < 1 || $ultima < 1, 409, 'El importe no permite generar cuotas positivas.');
                 }
-                $metodo = $this->metodo($request, $entrada['metodo_pago_id'] ?? null);
                 $modo = $this->stripe->modo();
-                if ($modo === 'stripe_test' && ($metodo->tipo !== 'TARJETA_STRIPE' || str_starts_with($metodo->stripe_payment_method_id ?? '', 'pm_sim_'))) {
+                $checkout = $this->stripe->usaCheckout();
+                if (!$checkout && $cuotaId === null && !isset($entrada['metodo_pago_id'])) {
+                    throw ValidationException::withMessages(['metodo_pago_id' => 'Seleccione un método de pago.']);
+                }
+                $metodo = $checkout && !isset($entrada['metodo_pago_id']) ? null : $this->metodo($request, $entrada['metodo_pago_id'] ?? null);
+                if (!$checkout && $modo === 'stripe_test' && ($metodo->tipo !== 'TARJETA_STRIPE' || str_starts_with($metodo->stripe_payment_method_id ?? '', 'pm_sim_'))) {
                     throw ValidationException::withMessages(['metodo_pago_id' => 'Seleccione una tarjeta compatible con Stripe Test.']);
                 }
                 $cotizacion = $this->stripe->cotizar($centavos, $modo);
                 if (!$pago) {
                     $transaccion = DB::table('pago_transaccion')->insertGetId([
                         'usuario_ci' => $titular, 'postulacion_id' => $postulacion->id, 'cod_plan' => $plan->cod_plan,
-                        'metodo_pago_id' => $metodo->id, 'monto_total' => $this->decimal($total), 'moneda' => 'BOB',
+                        'metodo_pago_id' => $metodo?->id, 'monto_total' => $this->decimal($total), 'moneda' => 'BOB',
                         'estado' => 'PENDIENTE', 'fecha_pago' => now()->toIso8601String(),
                     ]);
                 } else {
@@ -107,14 +140,15 @@ class Cobros
                 $id = (string) Str::uuid();
                 DB::table('intento_cobro')->insert($obligacion + $cotizacion + [
                     'id' => $id, 'tipo' => $tipo, 'estado' => 'RESERVADO', 'transaccion_id' => $transaccion,
-                    'actor_ci' => $actor->ci, 'titular_ci' => $titular, 'metodo_id' => $metodo->id,
+                    'actor_ci' => $actor->ci, 'titular_ci' => $titular, 'metodo_id' => $metodo?->id,
                     'clave_cliente' => $clave, 'huella' => $huella, 'modo' => $modo, 'cuenta' => $this->stripe->cuenta($modo),
                     'monto_bob_centavos' => $centavos, 'datos' => json_encode([
                         'numero_cuotas' => $numero ?? null, 'ultima' => $ultima ?? null, 'plan_nombre' => $plan?->nombre,
-                        'metodo_proveedor' => $metodo->stripe_payment_method_id ?: 'pm_card_visa',
-                        'ultimos_digitos' => $metodo->ultimos_digitos, 'tipo_metodo' => $metodo->tipo, 'marca' => $metodo->marca,
+                        'metodo_proveedor' => $metodo?->stripe_payment_method_id ?: 'pm_card_visa',
+                        'ultimos_digitos' => $metodo?->ultimos_digitos, 'tipo_metodo' => $metodo?->tipo ?? 'TARJETA_STRIPE', 'marca' => $metodo?->marca,
                         'origen_tasa' => $cotizacion['moneda_proveedor'] === 'bob' ? 'moneda_contable' : 'configuracion_test',
-                    ], JSON_THROW_ON_ERROR),
+                    ] + ($checkout ? ['retorno_checkout' => $this->stripe->urlRetorno(), 'postulacion_checkout' => $postulacion->id ?? $pago->postulacion_id] : []),
+                        JSON_THROW_ON_ERROR),
                 ]);
 
                 return DB::table('intento_cobro')->where('id', $id)->firstOrFail();
@@ -245,6 +279,88 @@ class Cobros
         }
 
         return $pendiente;
+    }
+
+    private function checkout(object $intento, array $datos, bool $verificar, ?string $sesion, bool $cancelar): array
+    {
+        $pendiente = ['estado' => 'PENDIENTE'];
+        if (!hash_equals($intento->cuenta, $this->stripe->cuenta('stripe_test'))) {
+            return $pendiente;
+        }
+        $guardada = $datos['sesion_checkout'] ?? null;
+        if ($sesion && $guardada && $sesion !== $guardada) {
+            return $pendiente;
+        }
+        $sesion = $guardada ?? $sesion;
+        if ($sesion) {
+            $respuesta = $this->stripe->consultarCheckout($sesion);
+        } elseif (!$verificar && now()->lt(CarbonImmutable::parse($intento->creado_en)->addHours(23))) {
+            $respuesta = $this->stripe->crearCheckout($intento, $datos);
+            if (($respuesta['datos']['error']['code'] ?? null) === 'currency_not_supported' && $intento->moneda_proveedor === 'bob') {
+                $alternativa = (string) config('stripe.fallback_currency');
+                if ($alternativa === '' || strtolower($alternativa) === 'bob') {
+                    return ['estado' => 'FALLIDO', 'mensaje' => 'Stripe no admite la moneda configurada para Checkout.'];
+                }
+                try {
+                    $cotizacion = $this->stripe->cotizar((int) $intento->monto_bob_centavos, 'stripe_test', $alternativa);
+                } catch (ValidationException) {
+                    return ['estado' => 'FALLIDO', 'mensaje' => 'Configure la cotización de prueba de la moneda alternativa.'];
+                }
+                $this->guardarReferencia($intento, $cotizacion);
+                foreach ($cotizacion as $campo => $valor) {
+                    $intento->{$campo} = $valor;
+                }
+                $respuesta = $this->stripe->crearCheckout($intento, $datos);
+            }
+        } else {
+            return $pendiente;
+        }
+        $estado = $respuesta['datos'];
+        if ($respuesta['http'] !== 200 || !$this->coincideCheckout($intento, $estado, $sesion)) {
+            return $pendiente;
+        }
+        $sesion = $estado['id'];
+        if (!$guardada) {
+            $datos['sesion_checkout'] = $sesion;
+            $this->guardarReferencia($intento, ['datos' => json_encode($datos, JSON_THROW_ON_ERROR)]);
+        }
+        if ($cancelar && $estado['status'] === 'open') {
+            $this->stripe->expirarCheckout($intento, $sesion);
+            $respuesta = $this->stripe->consultarCheckout($sesion);
+            $estado = $respuesta['datos'];
+            if ($respuesta['http'] !== 200 || !$this->coincideCheckout($intento, $estado, $sesion)) {
+                return $pendiente;
+            }
+        }
+        if ($estado['status'] === 'complete' && $estado['payment_status'] === 'paid') {
+            $pago = $estado['payment_intent'] ?? null;
+            if (is_array($pago) && $this->identifica($intento, $pago) && ($pago['status'] ?? null) === 'succeeded'
+                && ($pago['currency'] ?? null) === $intento->moneda_proveedor
+                && ($pago['amount_received'] ?? null) === (int) $intento->unidades_proveedor) {
+                return ['estado' => 'CONFIRMADO', 'payment_intent_id' => $pago['id']];
+            }
+        }
+        if ($estado['status'] === 'expired' && $estado['payment_status'] === 'unpaid') {
+            return ['estado' => 'FALLIDO', 'mensaje' => 'La sesión de Stripe Checkout fue cancelada o expiró sin cobrar.'];
+        }
+        $url = $estado['url'] ?? null;
+        if (!$verificar && $estado['status'] === 'open' && is_string($url) && str_starts_with($url, 'https://checkout.stripe.com/')) {
+            return $pendiente + ['checkout_url' => $url];
+        }
+
+        return $pendiente;
+    }
+
+    private function coincideCheckout(object $intento, array $estado, ?string $sesion): bool
+    {
+        $id = $estado['id'] ?? null;
+
+        return is_string($id) && preg_match('/\Acs_test_[A-Za-z0-9_]{1,150}\z/', $id) && (!$sesion || $sesion === $id)
+            && ($estado['livemode'] ?? null) === false && ($estado['mode'] ?? null) === 'payment'
+            && ($estado['metadata']['intento'] ?? null) === $intento->id
+            && ($estado['currency'] ?? null) === $intento->moneda_proveedor
+            && ($estado['amount_total'] ?? null) === (int) $intento->unidades_proveedor
+            && isset($estado['status'], $estado['payment_status']);
     }
 
     private function coincide(object $intento, array $estado): bool

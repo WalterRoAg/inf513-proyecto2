@@ -20,10 +20,10 @@ const screens = [
 
 function Guard({ permission, children }: { permission: string; children: ReactNode }) {
   const { perfil, menu, loading, error, restore } = useSession()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   if (loading) return <p role="status">Comprobando sesión…</p>
   if (error) return <p role="alert">{error} <button onClick={() => void restore()}>Reintentar</button></p>
-  if (!perfil) return <Navigate to="/login" state={{ from: pathname }} replace />
+  if (!perfil) return <Navigate to="/login" state={{ from: pathname + search }} replace />
   if (!menu.some(item => item.cod_menu === permission && item.ruta_frontend === pathname.replace(/\/$/, ''))) {
     return <><h1>Acceso denegado</h1><p>Su cuenta no tiene permiso para esta pantalla.</p></>
   }

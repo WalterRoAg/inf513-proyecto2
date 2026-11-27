@@ -114,9 +114,9 @@ export function Documentos() {
       {edit && <button onClick={() => setEdit(undefined)}>Nuevo documento</button>}
       <Form key={String(edit?.cod_documento ?? 'nuevo')} fields={[
         ...(edit ? [] : [text('cod_documento', 'Código del documento')]),
-        { ...text('titulo', 'Título'), defaultValue: String(edit?.titulo ?? '') },
-        { ...text('descripcion', 'Descripción', true), defaultValue: String(edit?.descripcion ?? '') },
-        { name: 'archivo', label: 'Documento PDF', type: 'file' },
+        { ...text('titulo', 'Título'), example: 'Reglamento de Auxiliaturas FICCT', defaultValue: String(edit?.titulo ?? '') },
+        { ...text('descripcion', 'Descripción', true), example: 'Requisitos para auxiliares de docencia', defaultValue: String(edit?.descripcion ?? '') },
+        { name: 'archivo', label: 'Documento PDF', type: 'file', example: 'RES-021-2023.pdf' },
       ]} busy={action.busy} submit="Publicar PDF" onSubmit={data => void action.run(async () => {
         validatePdf(data, 15)
         await request(edit ? '/documentos/' + encodeURIComponent(String(edit.cod_documento)) + '/actualizar' : '/documentos', 'POST', data)
@@ -142,7 +142,7 @@ export function Usuarios() {
     { name: 'password', label: 'Contraseña', type: 'password', optional: Boolean(edit) },
   ]
   return <><h1>Usuarios</h1><Feedback action={action} />
-    <Form fields={[text('q', 'CI, registro, nombre o correo', true),
+    <Form fields={[{ ...text('q', 'CI, registro, nombre o correo', true), example: 'Mamani Quispe' },
       { name: 'rol', label: 'Filtrar por rol', options: options(items(roles.data), 'cod_rol', 'nombre'), optional: true },
       { name: 'activo', label: 'Estado', options: [['true', 'Activo'], ['false', 'Inactivo']], optional: true }]}
       submit="Buscar usuarios" busy={false} onSubmit={data => setFilters(fields(data))} />

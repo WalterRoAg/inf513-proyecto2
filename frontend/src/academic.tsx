@@ -31,7 +31,7 @@ export function Postulaciones() {
   const refresh = () => { list.refresh(); detail.refresh() }
   return <><h1>Postulaciones</h1><Feedback action={action} />
     {canCreate && <section className="card"><h2>Nueva postulación</h2>
-      <label>Convocatoria<select aria-label="Convocatoria" value={code} onChange={event => setCode(event.target.value)}><option value="">Seleccione</option>
+      <label>Convocatoria<select aria-label="Convocatoria" value={code} onChange={event => setCode(event.target.value)}><option value="">Ej.: Docencia de asignatura</option>
         {items(catalogue.data).map(row => <option key={String(row.cod_convocatoria)} value={String(row.cod_convocatoria)}>{String(row.titulo)}</option>)}
       </select></label>
       {code && <Result query={checkout}><Form key={code} fields={[
@@ -48,7 +48,7 @@ export function Postulaciones() {
     </section>}
     <Form fields={[{ name: 'cod_convocatoria', label: 'Código de convocatoria', optional: true },
       { name: 'sigla_cargo', label: 'Sigla del cargo', optional: true },
-      { name: 'estado', label: 'Estado', optional: true, options: ['PENDIENTE_PAGO', 'REGISTRADA', 'HABILITADO', 'INHABILITADO', 'GANADOR'].map(value => [value, value]) }]}
+      { name: 'estado', label: 'Estado', example: 'Registrada', optional: true, options: ['PENDIENTE_PAGO', 'REGISTRADA', 'HABILITADO', 'INHABILITADO', 'GANADOR'].map(value => [value, value]) }]}
       submit="Filtrar postulaciones" busy={false} onSubmit={data => setFilter(fields(data))} />
     <Result query={list}><Table rows={items(list.data)} columns={columns}
       actions={row => <button onClick={() => setParams({ seleccion: String(row.id) })}>Ver postulación</button>} /></Result>
@@ -138,7 +138,7 @@ export function Ranking() {
     finally { ranking.refresh() }
   })
   return <><h1>Ranking y plazas</h1><Feedback action={action} />
-    <label>Convocatoria<select aria-label="Convocatoria" value={code} onChange={event => setCode(event.target.value)}><option value="">Seleccione</option>
+    <label>Convocatoria<select aria-label="Convocatoria" value={code} onChange={event => setCode(event.target.value)}><option value="">Ej.: Docencia de asignatura</option>
       {items(catalogue.data).map(row => <option key={String(row.cod_convocatoria)} value={String(row.cod_convocatoria)}>{String(row.titulo)}</option>)}</select></label>
     <Result query={ranking}>{items(ranking.data).map(offer => {
       const candidates = items(offer.candidatos)
@@ -156,7 +156,8 @@ export function Ranking() {
             onClick={() => send('adjudicar', { postulacion_id: Number(row.postulacion_id ?? row.id), asignar: row.estado !== 'GANADOR' })}>
             {row.estado === 'GANADOR' ? 'Revocar plaza' : 'Adjudicar plaza'}</button> : undefined} />
         {writable && Boolean(offer.bloquea_adjudicacion) && tie.length > 1 && <Form
-          fields={[...tie.map((_, index) => ({ name: 'prioridad_' + index, label: 'Prioridad ' + (index + 1),
+          fields={[...tie.map((row, index) => ({ name: 'prioridad_' + index, label: 'Prioridad ' + (index + 1),
+            example: 'Postulación ' + (row.postulacion_id ?? row.id),
             options: tie.map((row): [string, string] => [String(row.postulacion_id ?? row.id), 'Postulación ' + (row.postulacion_id ?? row.id)]) })),
             { name: 'justificacion', label: 'Justificación', pattern: '.{10,500}' }]} busy={action.busy} submit="Registrar desempate"
           onSubmit={data => {

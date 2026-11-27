@@ -1,11 +1,12 @@
 import axios from 'axios'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api, apiUrl } from './api'
-import { request } from './api'
+import { failure, request } from './api'
 import { useSession } from './session'
 import { Feedback, fields, Form, items, options, queryPath, Result, Table, useAction, useData, type Row } from './ui'
 
-type Attempt = { key: string; payload: Row }
+type Attempt = { key: string; payload: Row; stripeAttempt?: string }
 const plansPath = '/pagos/planes'
 const methodsPath = '/pagos/metodos'
 const historyPath = '/pagos/transacciones'
@@ -58,6 +59,16 @@ function usePayment(kind: 'inscripcion' | 'cuota', id: number, onConfirmed: () =
           try {
             const response = await api.post(path, attempt.payload, { headers: { 'Idempotency-Key': attempt.key } })
             if (response.data?.ok !== true) throw new Error('El resultado del cobro está pendiente de confirmación.')
+            const { checkout_url, intento } = response.data.data ?? {}
+            if (checkout_url) {
+              const target = new URL(checkout_url)
+              if (target.origin !== 'https://checkout.stripe.com' || typeof intento !== 'string') {
+                throw new Error('La sesión de Stripe Checkout no es válida.')
+              }
+              localStorage.setItem(storageKey, JSON.stringify({ ...attempt, stripeAttempt: intento }))
+              window.location.assign(target.href)
+              return
+            }
             localStorage.removeItem(storageKey)
             setPending(false)
             onConfirmed()
@@ -76,7 +87,7 @@ function usePayment(kind: 'inscripcion' | 'cuota', id: number, onConfirmed: () =
           await execute()
         })
         else await execute()
-      }, 'Pago confirmado.')
+      }, 'Solicitud de pago procesada.')
     } finally { busy.current = false }
   }
   return { pending, charge, action }
@@ -84,18 +95,20 @@ function usePayment(kind: 'inscripcion' | 'cuota', id: number, onConfirmed: () =
 
 export function Checkout({ id, cost, onConfirmed }: { id: number; cost: unknown; onConfirmed: () => void }) {
   const plans = useData<unknown>(plansPath)
-  const methods = useData<unknown>(methodsPath)
+  const config = useData<{ checkout: boolean }>('/pagos/configuracion')
+  const hosted = config.data?.checkout
+  const methods = useData<unknown>(hosted === false ? methodsPath : '')
   const payment = usePayment('inscripcion', id, onConfirmed)
   return <section className="offer"><h3>Pago de inscripción</h3><p>Total: {String(cost ?? '—')} BOB</p>
     <Feedback action={payment.action} />
     {payment.pending ? <button disabled={payment.action.busy} onClick={() => void payment.charge()}>Reanudar pago</button>
-      : <Result query={plans}><Result query={methods}>{items(methods.data).length ? <Form
+      : <Result query={config}><Result query={plans}><Result query={methods}>{hosted || items(methods.data).length ? <Form
         fields={[{ name: 'cod_plan', label: 'Plan de pago', options: options(items(plans.data), 'cod_plan', 'nombre') },
-          { name: 'metodo_pago_id', label: 'Método de pago', options: items(methods.data).map(row => [String(row.id), String(row.marca ?? row.tipo) + ' • ' + String(row.ultimos_digitos ?? '')]),
-            defaultValue: String(items(methods.data).find(row => row.predeterminado)?.id ?? '') }]}
-        busy={payment.action.busy} submit="Confirmar pago" onSubmit={data => void payment.charge({ ...fields(data, ['metodo_pago_id']), postulacion_id: id })} />
-        : <p>Agregue un método propio para continuar.</p>}</Result></Result>}
-    {!payment.pending && <MethodForm onSaved={methods.refresh} />}
+          ...(hosted ? [] : [{ name: 'metodo_pago_id', label: 'Método de pago', options: items(methods.data).map((row): [string, string] => [String(row.id), String(row.marca ?? row.tipo) + ' • ' + String(row.ultimos_digitos ?? '')]),
+            defaultValue: String(items(methods.data).find(row => row.predeterminado)?.id ?? '') }])]}
+        busy={payment.action.busy} submit={hosted ? 'Continuar a Stripe Checkout' : 'Confirmar pago'} onSubmit={data => void payment.charge({ ...fields(data, ['metodo_pago_id']), postulacion_id: id })} />
+        : <p>Agregue un método propio para continuar.</p>}</Result></Result></Result>}
+    {!payment.pending && hosted === false && <MethodForm onSaved={methods.refresh} />}
   </section>
 }
 
@@ -104,9 +117,9 @@ function MethodForm({ onSaved }: { onSaved: () => void }) {
   const [methodType, setMethodType] = useState('TARJETA_STRIPE')
   return <details><summary>Agregar método</summary>
     <p>En simulación, use los últimos cuatro dígitos 4242 para confirmar o 0002 para probar un rechazo.</p>
-    <label>Tipo de método<select aria-label="Tipo de método" value={methodType} onChange={event => setMethodType(event.target.value)}>
+    <label>Tipo de método<select aria-label="Tipo de método" aria-describedby="ejemplo-tipo-metodo" value={methodType} onChange={event => setMethodType(event.target.value)}>
       <option value="TARJETA_STRIPE">Tarjeta Stripe</option><option value="QR">QR</option><option value="TRANSFERENCIA">Transferencia</option>
-    </select></label>
+    </select><small className="field-example" id="ejemplo-tipo-metodo">Ej.: Tarjeta Stripe</small></label>
     <Form fields={[
       ...(methodType === 'TARJETA_STRIPE' ? [{ name: 'marca', label: 'Marca' },
         { name: 'ultimos_digitos', label: 'Últimos cuatro dígitos', pattern: '[0-9]{4}' },
@@ -120,20 +133,79 @@ function MethodForm({ onSaved }: { onSaved: () => void }) {
   </details>
 }
 
-function Cuota({ row, methods, refresh }: { row: Row; methods: Row[]; refresh: () => void }) {
+function Cuota({ row, methods, refresh, hosted }: { row: Row; methods: Row[]; refresh: () => void; hosted?: boolean }) {
   const payment = usePayment('cuota', Number(row.id), refresh)
   return <section className="offer"><h4>Cuota {String(row.numero_cuota)} · {String(row.estado)}</h4>
     <p>{String(row.monto)} BOB · Vence {String(row.fecha_vencimiento)}</p>
     <Feedback action={payment.action} />
     {payment.pending ? <button onClick={() => void payment.charge()} disabled={payment.action.busy}>Reanudar pago</button>
-      : ['PENDIENTE', 'VENCIDA'].includes(String(row.estado)) && <Form
-        fields={[{ name: 'metodo_pago_id', label: 'Método de cuota (opcional)', optional: true,
+      : hosted !== undefined && ['PENDIENTE', 'VENCIDA'].includes(String(row.estado)) && <Form
+        fields={hosted ? [] : [{ name: 'metodo_pago_id', label: 'Método de cuota (opcional)', optional: true,
           options: methods.map(method => [String(method.id), String(method.marca ?? method.tipo) + ' • ' + String(method.ultimos_digitos ?? '')]) }]}
-        busy={payment.action.busy} submit="Pagar cuota" onSubmit={data => void payment.charge(fields(data, ['metodo_pago_id']))} />}
+        busy={payment.action.busy} submit={hosted ? 'Pagar cuota en Stripe Checkout' : 'Pagar cuota'} onSubmit={data => void payment.charge(fields(data, ['metodo_pago_id']))} />}
+  </section>
+}
+
+function clearStripeAttempt(ci: string, intento: string) {
+  const prefix = 'auxiliares:pago:' + JSON.stringify([apiUrl, ci]).slice(0, -1) + ','
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith(prefix)) continue
+    try {
+      const pending = JSON.parse(localStorage.getItem(key) ?? 'null') as Attempt | null
+      if (pending?.stripeAttempt === intento) localStorage.removeItem(key)
+    } catch { /* El intento del navegador puede faltar o estar dañado. */ }
+  }
+}
+
+function CheckoutReturn({ onSettled }: { onSettled: () => void }) {
+  const [params] = useSearchParams()
+  const { perfil } = useSession()
+  const ci = perfil?.ci
+  const result = params.get('stripe')
+  const id = params.get('intento')
+  const sessionId = params.get('session_id')
+  const [retry, setRetry] = useState(0)
+  const [status, setStatus] = useState({ message: 'Verificando pago con Stripe…', retry: false })
+
+  useEffect(() => {
+    if (!result || !ci) return
+    if (!id || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) || !['exito', 'cancelado'].includes(result)) {
+      setStatus({ message: 'No se pudo identificar el intento de Stripe Checkout.', retry: false })
+      return
+    }
+    let active = true
+    setStatus({ message: 'Verificando pago con Stripe…', retry: false })
+    request('/pagos/checkout/' + id + '/verificar', 'POST', { session_id: sessionId, cancelar: result === 'cancelado' })
+      .then(() => {
+        if (!active) return
+        clearStripeAttempt(ci, id)
+        setStatus({ message: 'Stripe confirmó el pago. El historial está actualizado.', retry: false })
+        onSettled()
+      }).catch(error => {
+        if (!active) return
+        const code = axios.isAxiosError(error) ? error.response?.status : undefined
+        if (code === 402) {
+          clearStripeAttempt(ci, id)
+          onSettled()
+        }
+        setStatus({ message: failure(error).mensaje, retry: !code || code === 409 || code >= 500 })
+      })
+    return () => { active = false }
+  }, [ci, id, sessionId, result, retry, onSettled])
+
+  return result && <section className="card" aria-label="Resultado de Stripe Checkout">
+    <p role="status">{status.message}</p>
+    {status.retry && <button onClick={() => setRetry(value => value + 1)}>Volver a verificar</button>}
   </section>
 }
 
 export function Pagos() {
+  const [revision, setRevision] = useState(0)
+  const settled = useCallback(() => setRevision(value => value + 1), [])
+  return <><h1>Pagos y planes</h1><CheckoutReturn onSettled={settled} /><PaymentHistory key={revision} /></>
+}
+
+function PaymentHistory() {
   const { perfil, menu } = useSession()
   const writable = menu.some(item => item.cod_menu === 'MENU_PAGOS' && item.puede_escribir)
   const authority = ['ADMIN', 'DECANO', 'VICEDECANO'].includes(perfil?.cod_rol ?? '')
@@ -144,6 +216,7 @@ export function Pagos() {
   const dialog = useRef<HTMLDialogElement>(null)
   const methods = useData<unknown>(methodsPath)
   const plans = useData<unknown>(plansPath)
+  const config = useData<{ checkout: boolean }>('/pagos/configuracion')
   const history = useData<unknown>(queryPath(historyPath, filter))
   const action = useAction()
   const refresh = () => { history.refresh(); methods.refresh(); plans.refresh() }
@@ -152,7 +225,7 @@ export function Pagos() {
     refresh()
   })
   const current = items(history.data).find(row => row.id === selected?.id)
-  return <><h1>Pagos y planes</h1><Feedback action={action} />
+  return <><Feedback action={action} />
     <section className="card"><h2>Métodos de pago</h2><Result query={methods}><Table rows={items(methods.data)}
       columns={{ tipo: 'Tipo', marca: 'Marca', ultimos_digitos: 'Últimos dígitos', predeterminado: 'Predeterminado' }}
       actions={writable ? row => <><button onClick={() => save(methodsPath + '/' + row.id + '/predeterminado', 'PATCH', {})}>Establecer predeterminado</button>
@@ -167,8 +240,8 @@ export function Pagos() {
         <Form key={String(editPlan?.cod_plan ?? '')} fields={[
           ...(editPlan ? [] : [{ name: 'cod_plan', label: 'Código del plan' },
             { name: 'numero_cuotas', label: 'Número de cuotas', type: 'number', min: 1 }]),
-          { name: 'nombre', label: 'Nombre del plan', defaultValue: String(editPlan?.nombre ?? '') },
-          { name: 'descripcion', label: 'Descripción del plan', optional: true, defaultValue: String(editPlan?.descripcion ?? '') },
+          { name: 'nombre', label: 'Nombre del plan', example: 'Inscripción en dos cuotas', defaultValue: String(editPlan?.nombre ?? '') },
+          { name: 'descripcion', label: 'Descripción del plan', example: 'Dos cuotas de Bs 150.00', optional: true, defaultValue: String(editPlan?.descripcion ?? '') },
           ...(editPlan ? [{ name: 'activo', label: 'Plan activo', options: [['true', 'Sí'], ['false', 'No']] as [string, string][], defaultValue: 'true' }] : []),
         ]} busy={action.busy} submit="Guardar plan" onSubmit={data => save(editPlan ? plansPath + '/' + encodeURIComponent(String(editPlan.cod_plan)) : plansPath,
           editPlan ? 'PUT' : 'POST', fields(data, ['numero_cuotas'], ['activo']))} />
@@ -177,7 +250,7 @@ export function Pagos() {
     <section className="card"><h2>Historial de transacciones</h2>
       {authority && <Form fields={[{ name: 'usuario_ci', label: 'CI del titular', optional: true },
         { name: 'cod_convocatoria', label: 'Convocatoria', optional: true },
-        { name: 'estado', label: 'Estado de transacción', optional: true, options: ['PENDIENTE', 'PAGADO', 'FALLIDO', 'REEMBOLSADO'].map(value => [value, value]) }]}
+        { name: 'estado', label: 'Estado de transacción', example: 'Pagado', optional: true, options: ['PENDIENTE', 'PAGADO', 'FALLIDO', 'REEMBOLSADO'].map(value => [value, value]) }]}
         busy={false} submit="Filtrar pagos" onSubmit={data => setFilter(fields(data))} />}
       <Result query={history}><Table rows={items(history.data)} columns={{ id: 'Transacción', cod_plan: 'Plan', monto_total: 'Monto (BOB)', monto_cobrado: 'Cobrado (BOB)', saldo_pendiente: 'Saldo (BOB)', estado: 'Estado' }}
         actions={row => <><button onClick={() => setSelected(row)}>Ver cuotas</button>
@@ -187,7 +260,7 @@ export function Pagos() {
           }, 'Comprobante consultado.')}>Ver comprobante</button></>} /></Result>
       {current && <section><h3>Cuotas de la transacción {String(current.id)}</h3>{items(current.cuotas).map(row =>
         writable && current.usuario_ci === perfil?.ci
-          ? <Cuota key={String(row.id)} row={row} methods={items(methods.data)} refresh={refresh} />
+          ? <Cuota key={String(row.id)} row={row} methods={items(methods.data)} refresh={refresh} hosted={config.data?.checkout} />
           : <p key={String(row.id)}>Cuota {String(row.numero_cuota)} · {String(row.estado)} · {String(row.monto)} BOB</p>)}</section>}
     </section>
     <dialog ref={dialog} aria-labelledby="receipt-title"><h2 id="receipt-title">Comprobante de pago</h2>

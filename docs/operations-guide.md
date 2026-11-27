@@ -24,3 +24,15 @@ Si hay que revertir, restaure la pareja de build y configuración anterior y com
 ## Paquete de entrega
 
 Con la build de TecnoWeb en `frontend/dist`, ejecute `python docs/tools/package_fase4.py` desde la raíz. El comando genera el tarball, comprueba su extracción y coteja el SHA-256 individual con el árbol de entrega. Los archivos de ejecución de Laravel, dependencias instaladas y configuraciones de entorno quedan fuera. Los tres PDF demo provienen de `backend/database/seeders`.
+
+## Stripe Checkout en modo Test
+
+En el entorno de Laravel, configure `STRIPE_MODE=stripe` y cargue `STRIPE_KEY` y `STRIPE_SECRET` con las claves de prueba de la misma cuenta. El modo alojado usa la clave secreta del servidor para crear y consultar sesiones. Configure `STRIPE_CHECKOUT_RETURN_URL` con la URL completa de la pantalla `/pagos`, por ejemplo `http://127.0.0.1:5173/pagos` en local o `https://www.tecnoweb.org.bo/inf513/grupo09sa/proyecto2/pagos` en TecnoWeb. Si se cachea la configuración de Laravel, vuelva a generarla después de editar el entorno.
+
+Configure un destino Test para `POST /api/pagos/stripe/webhook` y los eventos `checkout.session.completed` y `checkout.session.expired`. Guarde el secreto de firma de ese destino en `STRIPE_WEBHOOK_SECRET`. Para desarrollo local, Stripe CLI puede reenviar esos eventos a `http://127.0.0.1:8000/api/pagos/stripe/webhook`. El webhook permite conciliar aunque el usuario cierre el navegador. El regreso a la SPA también verifica el resultado con Stripe. [Confirmación de pagos Checkout](https://docs.stripe.com/checkout/fulfillment).
+
+PostgreSQL mantiene los importes en BOB. Configure `STRIPE_CURRENCY` para la cuenta de prueba. Si usa USD, configure `STRIPE_TEST_RATE_USD` con la tasa BOB a USD fijada para la prueba. Laravel verifica monto y moneda del cobro antes de confirmar. El navegador solo abre Checkout y la tarjeta se introduce en Stripe.
+
+Pruebe una inscripción al contado, una inscripción en dos cuotas y el pago de la cuota restante. Use una tarjeta de prueba de Stripe. Si Stripe rechaza una tarjeta y mantiene la sesión abierta, puede probar otra en la misma sesión. Para comprobar la recuperación, regrese con **Volver** desde Checkout y verifique el mensaje de cancelación. Si la sesión sigue pendiente por una interrupción, use **Volver a verificar** o **Reanudar pago**. La obligación se libera cuando Stripe confirma la expiración sin cobrar. [Tarjetas de prueba de Stripe](https://docs.stripe.com/testing#cards).
+
+`STRIPE_MODE=simulated` mantiene el flujo local de las fases anteriores. También se usa la simulación si falta la clave secreta. El valor anterior `test` sigue disponible para las integraciones directas existentes. Los intentos reservados conservan su tipo de integración y su cotización.

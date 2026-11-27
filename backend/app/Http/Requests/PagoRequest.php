@@ -35,10 +35,14 @@ class PagoRequest extends FormRequest
             ],
             'fase3.pago.procesar' => [
                 'postulacion_id' => 'required|integer|min:1', 'cod_plan' => 'required|string|max:30',
-                'metodo_pago_id' => 'required|integer|min:1', 'clave_intento' => 'nullable|string|max:255',
+                'metodo_pago_id' => 'sometimes|required|integer|min:1', 'clave_intento' => 'nullable|string|max:255',
             ],
             'fase3.cuota.pagar' => ['metodo_pago_id' => 'sometimes|required|integer|min:1', 'clave_intento' => 'nullable|string|max:255'],
             'fase3.metodo.predeterminado' => [],
+            'fase3.pago.checkout.verificar' => [
+                'session_id' => ['nullable', 'string', 'regex:/\Acs_test_[A-Za-z0-9_]{1,150}\z/'],
+                'cancelar' => 'sometimes|boolean',
+            ],
         };
     }
 

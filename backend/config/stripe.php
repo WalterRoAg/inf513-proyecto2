@@ -4,6 +4,8 @@ return [
     'mode' => env('STRIPE_MODE', 'simulated'),
     'key' => env('STRIPE_KEY'),
     'secret' => env('STRIPE_SECRET'),
+    'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
+    'checkout_return_url' => env('STRIPE_CHECKOUT_RETURN_URL', 'http://127.0.0.1:5173/pagos'),
     'currency' => env('STRIPE_CURRENCY', 'bob'),
     'fallback_currency' => env('STRIPE_FALLBACK_CURRENCY', 'usd'),
     'rates' => [

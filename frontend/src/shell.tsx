@@ -38,7 +38,7 @@ export function SearchBox() {
   if (!perfil) return null
   return <div className="search" onKeyDown={event => { if (event.key === 'Escape') setTerm('') }}>
     <Search size={17} aria-hidden="true" />
-    <input type="search" aria-label="Búsqueda global" value={term} placeholder="Buscar convocatorias, cargos y más…" onChange={event => setTerm(event.target.value)} />
+    <input type="search" aria-label="Búsqueda global" value={term} placeholder="Ej.: Buscar por materia, sigla o convocatoria…" onChange={event => setTerm(event.target.value)} />
     {term.trim().length >= 2 && <div className="search-results">
       {error ? <p role="alert">No se pudo buscar. Vuelva a escribir el término.</p> : !results ? <p role="status">Buscando…</p>
         : (Object.keys(categories) as (keyof Results)[]).map(category => <section key={category}>

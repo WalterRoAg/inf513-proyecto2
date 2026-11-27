@@ -290,6 +290,139 @@ class Fase3PagosTest extends TestCase
         $this->assertDatabaseCount('cuota_pago', 1);
     }
 
+    public function test_checkout_reanuda_y_concilia_contado_y_cuotas(): void
+    {
+        $this->como('4000001');
+        $id = $this->postulacion();
+        config(['stripe.mode' => 'stripe', 'stripe.secret' => 'sk_test_local', 'stripe.currency' => 'bob']);
+        $this->getJson('/api/pagos/configuracion')->assertOk()->assertJsonPath('data.checkout', true);
+        $sesiones = [];
+        $claves = [];
+        $completadas = [];
+        $perderPrimera = true;
+        Http::fake(function (StripeRequest $r) use (&$sesiones, &$claves, &$completadas, &$perderPrimera) {
+            if ($r->method() === 'POST') {
+                $payload = $r->data();
+                $metadatos = $payload['metadata'];
+                $intento = $metadatos['intento'];
+                $sesion = $claves[$intento][0] ?? 'cs_test_sesion'.(count($sesiones) + 1);
+                $claves[$intento][] = $sesion;
+                self::assertSame($intento.':checkout:bob', $r->header('Idempotency-Key')[0]);
+                self::assertSame(['card'], $payload['allowed_payment_method_types']);
+                self::assertSame(['2026-11-18.endive'], $r->header('Stripe-Version'));
+                self::assertStringContainsString('session_id={CHECKOUT_SESSION_ID}', $payload['success_url']);
+                self::assertStringContainsString('stripe=cancelado', $payload['cancel_url']);
+                self::assertSame($metadatos, $payload['payment_intent_data']['metadata']);
+                $sesiones[$sesion] = [
+                    'id' => $sesion, 'livemode' => false, 'mode' => 'payment', 'status' => 'open',
+                    'payment_status' => 'unpaid', 'metadata' => $metadatos, 'currency' => 'bob',
+                    'amount_total' => (int) $payload['line_items'][0]['price_data']['unit_amount'],
+                    'url' => 'https://checkout.stripe.com/c/pay/'.$sesion,
+                ];
+                if ($perderPrimera) {
+                    $perderPrimera = false;
+                    throw new \Illuminate\Http\Client\ConnectionException('Simulación de respuesta perdida');
+                }
+
+                return Http::response($sesiones[$sesion]);
+            }
+            $sesion = basename(parse_url($r->url(), PHP_URL_PATH));
+            $datos = $sesiones[$sesion];
+            if (in_array($sesion, $completadas, true)) {
+                $datos['status'] = 'complete';
+                $datos['payment_status'] = 'paid';
+                $datos['payment_intent'] = [
+                    'id' => 'pi_'.substr($sesion, 8), 'livemode' => false, 'status' => 'succeeded', 'currency' => 'bob',
+                    'amount_received' => $datos['amount_total'], 'metadata' => $datos['metadata'],
+                ];
+            }
+
+            return Http::response($datos);
+        });
+        $payload = ['postulacion_id' => $id, 'cod_plan' => 'PLAN-2-CUOTAS'];
+        $header = ['Idempotency-Key' => 'checkout-inicio'];
+        $this->postJson('/api/pagos/procesar', $payload, $header)->assertConflict();
+        $r = $this->postJson('/api/pagos/procesar', $payload, $header)->assertOk()
+            ->assertJsonPath('data.checkout_url', 'https://checkout.stripe.com/c/pay/cs_test_sesion1');
+        $intento = $r->json('data.intento');
+        $verificar = '/api/pagos/checkout/'.$intento.'/verificar';
+        $this->postJson('/api/pagos/procesar', $payload, ['Idempotency-Key' => 'otra'])->assertConflict();
+        $this->postJson($verificar, ['session_id' => 'cs_test_ajena'])->assertConflict();
+        $this->como('2000001')->postJson($verificar)->assertForbidden();
+        $this->como('4000001')->postJson($verificar)->assertConflict();
+        $this->assertDatabaseCount('pago_transaccion', 1);
+        $this->assertDatabaseCount('cuota_pago', 0);
+        $completadas[] = 'cs_test_sesion1';
+        $pago = $this->postJson($verificar, ['session_id' => 'cs_test_sesion1'])->assertOk()
+            ->assertJsonPath('data.postulacion.estado', 'REGISTRADA')->assertJsonPath('data.transaccion.estado', 'PENDIENTE');
+        $this->postJson($verificar)->assertOk();
+        self::assertSame(['cs_test_sesion1', 'cs_test_sesion1'], $claves[$intento]);
+        $cuota = $pago->json('data.cuotas.1.id');
+        $r = $this->postJson("/api/pagos/cuotas/$cuota/pagar", [], ['Idempotency-Key' => 'checkout-cuota'])->assertOk()
+            ->assertJsonPath('data.estado', 'CHECKOUT_PENDIENTE');
+        $intentoCuota = $r->json('data.intento');
+        $completadas[] = 'cs_test_sesion2';
+        config(['stripe.webhook_secret' => 'secreto-de-prueba']);
+        $evento = json_encode([
+            'type' => 'checkout.session.completed', 'livemode' => false,
+            'data' => ['object' => $sesiones['cs_test_sesion2']],
+        ], JSON_THROW_ON_ERROR);
+        $t = now()->timestamp;
+        $firma = 't='.$t.',v1='.hash_hmac('sha256', $t.'.'.$evento, 'secreto-de-prueba');
+        $this->call('POST', '/api/pagos/stripe/webhook', [], [], [], ['HTTP_ACCEPT' => 'application/json'], $evento)->assertBadRequest();
+        for ($i = 0; $i < 2; $i++) {
+            $this->call('POST', '/api/pagos/stripe/webhook', [], [], [], [
+                'HTTP_ACCEPT' => 'application/json', 'HTTP_STRIPE_SIGNATURE' => $firma,
+            ], $evento)->assertOk();
+        }
+        $this->postJson('/api/pagos/checkout/'.$intentoCuota.'/verificar')->assertOk()
+            ->assertJsonPath('data.cuota.estado', 'PAGADA')->assertJsonPath('data.transaccion.estado', 'PAGADO');
+        $this->assertDatabaseCount('cuota_pago', 2);
+        self::assertSame(1, DB::table('bitacora_auditoria')->where('accion', 'PAGO_EXITOSO')->count());
+        self::assertSame(1, DB::table('bitacora_auditoria')->where('accion', 'PAGO_CUOTA')->count());
+    }
+
+    public function test_checkout_cancelado_libera_el_contado_solo_si_stripe_confirma_expiracion(): void
+    {
+        $this->como('4000001');
+        $id = $this->postulacion();
+        config(['stripe.mode' => 'stripe', 'stripe.secret' => 'sk_test_local', 'stripe.currency' => 'bob']);
+        $datos = [];
+        $expiraciones = 0;
+        $creaciones = 0;
+        Http::fake(function (StripeRequest $r) use (&$datos, &$expiraciones, &$creaciones) {
+            if (str_ends_with($r->url(), '/expire')) {
+                if (++$expiraciones === 1) {
+                    throw new \Illuminate\Http\Client\ConnectionException('Expiración sin respuesta');
+                }
+                $datos['status'] = 'expired';
+            } elseif ($r->method() === 'POST') {
+                $payload = $r->data();
+                $sesion = 'cs_test_contado'.++$creaciones;
+                $datos = [
+                    'id' => $sesion, 'livemode' => false, 'mode' => 'payment', 'status' => 'open',
+                    'payment_status' => 'unpaid', 'metadata' => $payload['metadata'], 'currency' => 'bob',
+                    'amount_total' => (int) $payload['line_items'][0]['price_data']['unit_amount'],
+                    'url' => 'https://checkout.stripe.com/c/pay/'.$sesion,
+                ];
+            }
+
+            return Http::response($datos);
+        });
+        $payload = ['postulacion_id' => $id, 'cod_plan' => 'PLAN-CONTADO'];
+        $r = $this->postJson('/api/pagos/procesar', $payload, ['Idempotency-Key' => 'cancelar'])->assertOk();
+        $verificar = '/api/pagos/checkout/'.$r->json('data.intento').'/verificar';
+        $this->postJson($verificar, ['cancelar' => true])->assertConflict();
+        $this->postJson('/api/pagos/procesar', $payload, ['Idempotency-Key' => 'nuevo'])->assertConflict();
+        $this->postJson($verificar, ['cancelar' => true])->assertPaymentRequired();
+        $this->postJson($verificar, ['cancelar' => true])->assertPaymentRequired();
+        $this->assertDatabaseHas('postulacion', ['id' => $id, 'estado' => 'PENDIENTE_PAGO']);
+        $this->assertDatabaseCount('cuota_pago', 0);
+        self::assertSame(1, DB::table('bitacora_auditoria')->where('accion', 'PAGO_FALLIDO')->count());
+        $this->postJson('/api/pagos/procesar', $payload, ['Idempotency-Key' => 'nuevo'])->assertOk()
+            ->assertJsonPath('data.checkout_url', 'https://checkout.stripe.com/c/pay/cs_test_contado2');
+    }
+
     private function como(string $ci): self
     {
         $this->flushHeaders();

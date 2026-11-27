@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import { failure, request } from './api'
 
 export type Row = Record<string, unknown>
@@ -62,24 +62,90 @@ export function Feedback({ action }: { action: ReturnType<typeof useAction> }) {
     <p key={key} id={'error-' + key}>{messages.join(' ')}</p>)}</div>
 }
 
-export type Field = { name: string; label: string; type?: string; optional?: boolean; options?: [string, string][]; defaultValue?: string; max?: number; min?: number; pattern?: string }
+export type Field = { name: string; label: string; type?: string; optional?: boolean; options?: [string, string][]; defaultValue?: string; max?: number; min?: number; pattern?: string; example?: string }
+
+const fieldExamples: Record<string, string> = {
+  ci: '9876543',
+  usuario_ci: '9876543',
+  registro: '210000000',
+  nombres: 'María Elena',
+  apellidos: 'Mamani Quispe',
+  correo: 'pedrito.mamani@ficct.uagrm.edu.bo',
+  telefono: '71234567',
+  password: '********',
+  password_confirmation: '********',
+  cod_rol: 'Postulante',
+  rol: 'Evaluador',
+  activo: 'Activo',
+  cod_convocatoria: 'CONV-01-2026-DOC',
+  titulo: 'Auxiliatura de Tecnología Web',
+  gestion: '2026-1',
+  tipo_auxiliatura: 'Docencia de asignatura',
+  estado: 'Abierta',
+  fecha_inicio: '01/03/2026',
+  fecha_fin: '31/03/2026',
+  plazas_totales: '20',
+  max_postulaciones: '2',
+  costo_inscripcion: '150.00',
+  sigla: 'INF513',
+  sigla_cargo: 'INF513',
+  nombre: 'Tecnología Web',
+  carrera_area: 'Ingeniería Informática',
+  tipo_cargo: 'Asignatura',
+  plazas: '5',
+  area: 'Práctico',
+  peso: '40.00',
+  cod_documento: 'RES-021-2023',
+  archivo: 'expediente-210000000.pdf',
+  descripcion_expediente: 'Historial académico de la FICCT',
+  modalidad: 'Presencial',
+  evaluador_ci: 'Marcos Rojas',
+  tipo: 'Requisitos',
+  requisito: 'Historial académico vigente',
+  cumple: 'Cumple',
+  observacion: 'Historial académico verificado',
+  criterio: 'Promedio de Tecnología Web',
+  puntaje: '85.50',
+  justificacion: 'Mayor promedio en materias del área',
+  cod_plan: 'PLAN-2-CUOTAS',
+  metodo_pago_id: 'Visa • 4242',
+  marca: 'Visa',
+  ultimos_digitos: '4242',
+  stripe_payment_method_id: 'pm_demo_4242',
+  predeterminado: 'Sí',
+  numero_cuotas: '2',
+  accion: 'LOGIN_FAIL',
+  entidad: 'postulacion',
+  ip_origen: '192.0.2.10',
+  fecha_desde: '01/11/2026',
+  fecha_hasta: '30/11/2026',
+}
 
 export function Form({ fields, submit, onSubmit, busy, errors = {} }: { fields: Field[]; submit: string; onSubmit: (data: FormData) => void; busy: boolean; errors?: Record<string, string[]> }) {
+  const formId = useId()
   function handle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     onSubmit(new FormData(event.currentTarget))
   }
   return <form onSubmit={handle} className="form-grid">
-    {fields.map(field => <label key={field.name}>{field.label}
-      {field.options ? <select name={field.name} aria-label={field.label} defaultValue={field.defaultValue || ''} required={!field.optional}
-        aria-invalid={Boolean(errors[field.name])} aria-describedby={errors[field.name] ? 'error-' + field.name : undefined}>
-        <option value="">Seleccione</option>
-        {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select> : <input name={field.name} type={field.type || 'text'} required={!field.optional}
-        aria-invalid={Boolean(errors[field.name])} aria-describedby={errors[field.name] ? 'error-' + field.name : undefined}
-        defaultValue={field.defaultValue} min={field.min} max={field.max} pattern={field.pattern}
-        step={field.type === 'number' ? 'any' : undefined} accept={field.type === 'file' ? '.pdf,application/pdf' : undefined} />}
-    </label>)}
+    {fields.map(field => {
+      const example = 'Ej.: ' + (field.example ?? fieldExamples[field.name] ?? field.label)
+      const nativeHint = field.type === 'date' || field.type === 'file'
+      const hintId = formId + '-' + field.name
+      const descriptions = [errors[field.name] ? 'error-' + field.name : '', nativeHint ? hintId : ''].filter(Boolean).join(' ')
+      return <label key={field.name}>{field.label}
+        {field.options ? <select name={field.name} aria-label={field.label} defaultValue={field.defaultValue || ''} required={!field.optional}
+          aria-invalid={Boolean(errors[field.name])} aria-describedby={descriptions || undefined}>
+          <option value="">{example}</option>
+          {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select> : <input name={field.name} type={field.type || 'text'} required={!field.optional}
+          aria-label={nativeHint ? field.label : undefined} placeholder={nativeHint ? undefined : example}
+          aria-invalid={Boolean(errors[field.name])} aria-describedby={descriptions || undefined}
+          defaultValue={field.defaultValue} min={field.min} max={field.max} pattern={field.pattern}
+          step={field.type === 'number' ? 'any' : undefined} accept={field.type === 'file' ? '.pdf,application/pdf' : undefined} />}
+        {nativeHint && <small id={hintId} className="field-example">{example}</small>}
+      </label>
+    })}
     <button className="primary" disabled={busy}>{submit}</button>
   </form>
 }

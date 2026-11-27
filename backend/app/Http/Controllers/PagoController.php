@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\PagoRequest;
 use App\Policies\AccesoAcademico;
 use App\Services\Cobros;
+use App\Services\StripeService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -24,7 +25,7 @@ class PagoController extends ApiController
         $datos = $request->safe()->except(['clave_intento', 'numero_tarjeta', 'pan', 'cvv', 'cvc']);
         $ci = $request->user()->ci;
         if ($datos['tipo'] === 'TARJETA_STRIPE' && empty($datos['stripe_payment_method_id'])
-            && (config('stripe.mode') !== 'test' || !config('stripe.secret'))) {
+            && (!in_array(config('stripe.mode'), ['test', 'stripe'], true) || !config('stripe.secret'))) {
             $datos['stripe_payment_method_id'] = 'pm_sim_'.Str::random(16);
         }
 
@@ -95,12 +96,55 @@ class PagoController extends ApiController
 
     public function procesar(PagoRequest $request, Cobros $cobros)
     {
-        return $this->ok($cobros->procesar($request, $request->validated()), 'Pago confirmado.');
+        $datos = $cobros->procesar($request, $request->validated());
+
+        return $this->ok($datos, isset($datos['checkout_url']) ? 'Continúe el pago en Stripe Checkout.' : 'Pago confirmado.');
     }
 
     public function pagarCuota(PagoRequest $request, Cobros $cobros, int $id)
     {
-        return $this->ok($cobros->procesar($request, $request->validated(), $id), 'Cuota pagada.');
+        $datos = $cobros->procesar($request, $request->validated(), $id);
+
+        return $this->ok($datos, isset($datos['checkout_url']) ? 'Continúe el pago de la cuota en Stripe Checkout.' : 'Cuota pagada.');
+    }
+
+    public function configuracion(StripeService $stripe)
+    {
+        return $this->ok(['checkout' => $stripe->usaCheckout()]);
+    }
+
+    public function verificarCheckout(PagoRequest $request, Cobros $cobros, string $intento)
+    {
+        $datos = $request->validated();
+
+        return $this->ok($cobros->verificarCheckout($request, $intento, $datos['session_id'] ?? null, $datos['cancelar'] ?? false), 'Pago verificado.');
+    }
+
+    public function webhookStripe(\App\Http\Requests\StripeWebhookRequest $request, Cobros $cobros)
+    {
+        $evento = $request->evento();
+        if (!in_array($evento['type'] ?? null, ['checkout.session.completed', 'checkout.session.expired'], true)
+            || ($evento['livemode'] ?? null) !== false) {
+            return $this->ok(mensaje: 'Evento de Stripe recibido.');
+        }
+        $objeto = $evento['data']['object'] ?? [];
+        $id = $objeto['metadata']['intento'] ?? null;
+        $sesion = $objeto['id'] ?? null;
+        if (!is_string($id) || !Str::isUuid($id) || !is_string($sesion)
+            || !preg_match('/\Acs_test_[A-Za-z0-9_]{1,150}\z/', $sesion)) {
+            return $this->ok(mensaje: 'Evento de Stripe recibido.');
+        }
+        try {
+            $cobros->verificarCheckout($request, $id, $sesion, webhook: true);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $error) {
+            if (!in_array($error->getStatusCode(), [402, 404], true)) {
+                throw $error;
+            }
+        } catch (\Illuminate\Database\RecordNotFoundException) {
+            // La cuenta Test puede recibir eventos de otras aplicaciones.
+        }
+
+        return $this->ok(mensaje: 'Evento de Stripe recibido.');
     }
 
     public function transacciones(Request $request)

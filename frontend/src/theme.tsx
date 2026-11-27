@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
+import { Contrast, Monitor, Moon, Palette, Sun } from 'lucide-react'
 import { request } from './api'
 import { useSession } from './session'
 
 const defaults = { theme: 'adultos', mode: 'auto', scale: 100, contrast: false }
 const key = 'auxiliares:apariencia'
+const modes = [
+  { value: 'auto', label: 'Automático', Icon: Monitor },
+  { value: 'dia', label: 'Día', Icon: Sun },
+  { value: 'noche', label: 'Noche', Icon: Moon },
+]
 
 function initial() {
   try { return { ...defaults, ...JSON.parse(localStorage.getItem(key) || '{}') } as typeof defaults }
@@ -55,19 +61,27 @@ export function Appearance() {
   }
 
   return <details className="appearance"><summary>Apariencia</summary><div className="appearance-panel">
-    <label>Tema<select aria-label="Tema" value={prefs.theme} onChange={event => update({ theme: event.target.value })}>
+    <label><span className="appearance-label"><Palette size={16} aria-hidden="true" /> Tema</span><select aria-label="Tema" aria-describedby="ejemplo-tema" value={prefs.theme} onChange={event => update({ theme: event.target.value })}>
       <option value="adultos">Adultos</option><option value="jovenes">Jóvenes</option><option value="ninos">Niños</option>
-    </select></label>
-    <label>Modo<select aria-label="Modo" value={prefs.mode} onChange={event => update({ mode: event.target.value })}>
-      <option value="auto">Automático</option><option value="dia">Día</option><option value="noche">Noche</option>
-    </select></label>
+    </select><small className="field-example" id="ejemplo-tema">Ej.: Adultos</small></label>
+    <fieldset>
+      <legend>Modo</legend>
+      <div className="appearance-modes">
+        {modes.map(({ value, label, Icon }) => <button key={value} type="button" aria-pressed={prefs.mode === value}
+          onClick={() => { if (prefs.mode !== value) update({ mode: value }) }}>
+          <Icon size={17} aria-hidden="true" /> {label}
+        </button>)}
+      </div>
+    </fieldset>
     <div role="group" aria-label="Tamaño de texto">
       <button onClick={() => update({ scale: Math.max(85, prefs.scale - 10) })} aria-label="Reducir texto">A−</button>
       <button onClick={() => update({ scale: 100 })} aria-label="Restablecer tamaño">A</button>
       <button onClick={() => update({ scale: Math.min(130, prefs.scale + 10) })} aria-label="Aumentar texto">A+</button>
       <output> {prefs.scale}%</output>
     </div>
-    <button aria-pressed={prefs.contrast} onClick={() => update({ contrast: !prefs.contrast })}>Alto contraste</button>
+    <button type="button" className="appearance-contrast" aria-pressed={prefs.contrast} onClick={() => update({ contrast: !prefs.contrast })}>
+      <Contrast size={17} aria-hidden="true" /> Alto contraste
+    </button>
     {notice && <p role="status">{notice}</p>}
   </div></details>
 }

@@ -121,13 +121,13 @@ const fieldExamples: Record<string, string> = {
   fecha_hasta: '30/11/2026',
 }
 
-export function Form({ fields, submit, onSubmit, busy, errors = {} }: { fields: Field[]; submit: string; onSubmit: (data: FormData) => void; busy: boolean; errors?: Record<string, string[]> }) {
+export function Form({ fields, submit, onSubmit, busy, busyLabel, errors = {} }: { fields: Field[]; submit: string; onSubmit: (data: FormData) => void; busy: boolean; busyLabel?: string; errors?: Record<string, string[]> }) {
   const formId = useId()
   function handle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     onSubmit(new FormData(event.currentTarget))
   }
-  return <form onSubmit={handle} className="form-grid">
+  return <form onSubmit={handle} className="form-grid" aria-busy={busy}>
     {fields.map(field => {
       const example = 'Ej.: ' + (field.example ?? fieldExamples[field.name] ?? field.label)
       const nativeHint = field.type === 'date' || field.type === 'file'
@@ -146,7 +146,7 @@ export function Form({ fields, submit, onSubmit, busy, errors = {} }: { fields: 
         {nativeHint && <small id={hintId} className="field-example">{example}</small>}
       </label>
     })}
-    <button className="primary" disabled={busy}>{submit}</button>
+    <button className="primary" disabled={busy}>{busy && busyLabel ? busyLabel : submit}</button>
   </form>
 }
 

@@ -80,7 +80,7 @@ function Footer() {
     lastEntry.result.then(value => { if (active) setVisit(value) }).catch(() => { if (active) setUnavailable(true) })
     return () => { active = false }
   }, [pathname])
-  return <footer><span>FICCT–UAGRM · Selección de auxiliares</span><span>
+  return <footer><span>2026 Sistema de Auxiliares · FICCT - UAGRM · INF513 · Grupo 09 SA</span><span>
     {visit?.ruta === pathname
       ? 'Visitas de esta página: ' + visit.contador + ' · Total del sitio: ' + (visit.total_sitio ?? 'sin datos')
       : unavailable ? 'Contador sin datos confirmados' : 'Consultando visitas…'}

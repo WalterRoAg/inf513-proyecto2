@@ -1,5 +1,10 @@
 import { useRef, useState } from 'react'
+import { ArrowUpRight } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import banner from './assets/img/banner-ficct.webp'
+import logo from './assets/img/logo-ficct.png'
+import { useSession } from './session'
 import { display, fields, Form, items, queryPath, Result, Table, useData, type Field, type Row } from './ui'
 
 const labels: Record<string, string> = {
@@ -43,9 +48,41 @@ function Metrics({ values }: { values: Row }) {
   })}<Indicators values={Object.fromEntries(Object.entries(values).filter(([, value]) => typeof value !== 'object' || value === null))} /></>
 }
 
+const roleLabels: Record<string, string> = {
+  ADMIN: 'Administrador', DECANO: 'Decano', VICEDECANO: 'Vicedecano', EVALUADOR: 'Evaluador', POSTULANTE: 'Postulante',
+}
+
+const roleShortcuts: Record<string, string[]> = {
+  ADMIN: ['/usuarios', '/auditoria', '/convocatorias'],
+  DECANO: ['/convocatorias', '/evaluacion', '/ranking'],
+  VICEDECANO: ['/evaluacion', '/ranking', '/convocatorias'],
+  EVALUADOR: ['/evaluacion', '/ranking', '/convocatorias'],
+  POSTULANTE: ['/convocatorias', '/postulaciones', '/pagos'],
+}
+
 export function Dashboard() {
   const statistics = useData<Row>('/dashboard/estadisticas')
-  return <><p className="eyebrow">Seguimiento académico</p><h1>Dashboard y estadísticas</h1>
+  const { perfil, menu } = useSession()
+  const role = perfil?.cod_rol ?? ''
+  const shortcuts = (roleShortcuts[role] ?? []).flatMap(path => menu.filter(item => item.ruta_frontend === path))
+  return <>
+    <section className="dashboard-identity card" aria-labelledby="dashboard-title">
+      <img className="dashboard-watermark" src={banner} alt="" width={739} height={415} />
+      <div className="dashboard-identity-heading">
+        <img className="institutional-emblem" src={logo} alt="Escudo de la FICCT" width={250} height={293} />
+        <div>
+          <p className="institutional-kicker">FICCT - UAGRM</p>
+          <h1 id="dashboard-title">Dashboard y estadísticas</h1>
+          {perfil && <p className="dashboard-greeting">Te damos la bienvenida, <strong>{perfil.nombres}</strong>
+            {' · '}{roleLabels[role] ?? role}</p>}
+        </div>
+      </div>
+      {shortcuts.length > 0 && <nav className="dashboard-shortcuts" aria-label="Accesos rápidos">
+        {shortcuts.map(item => <Link key={item.cod_menu} to={item.ruta_frontend}>
+          {item.titulo} <ArrowUpRight size={17} aria-hidden="true" />
+        </Link>)}
+      </nav>}
+    </section>
     <Result query={statistics}>{statistics.data && <><Indicators values={(statistics.data.kpis as Row) ?? {}} />
       <Metrics values={Object.fromEntries(Object.entries(statistics.data).filter(([key]) => key !== 'kpis'))} /></>}</Result>
   </>

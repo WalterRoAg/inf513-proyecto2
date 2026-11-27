@@ -1,0 +1,22 @@
+# Fragmento del VirtualHost HTTPS. Sustituya las rutas físicas y el origen Laravel.
+# Módulos: alias, dir, proxy, proxy_http y rewrite.
+Define SPA_DIR "/srv/auxiliares/frontend/dist"
+Define API_ORIGIN "http://127.0.0.1:8000"
+
+RedirectMatch 308 ^/inf513/grupo09sa/proyecto2$ /inf513/grupo09sa/proyecto2/
+ProxyPass        "/inf513/grupo09sa/proyecto2/api/" "${API_ORIGIN}/api/"
+ProxyPassReverse "/inf513/grupo09sa/proyecto2/api/" "${API_ORIGIN}/api/"
+
+Alias "/inf513/grupo09sa/proyecto2/" "${SPA_DIR}/"
+<Directory "${SPA_DIR}">
+    Options -Indexes
+    AllowOverride None
+    Require all granted
+    DirectoryIndex index.html
+    RewriteEngine On
+    RewriteBase /inf513/grupo09sa/proyecto2/
+    RewriteRule ^(?:api|assets)(?:/|$) - [L]
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.html [L]
+</Directory>

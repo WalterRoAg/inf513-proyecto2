@@ -1,0 +1,7 @@
+/.fase4-local-pg/
+/frontend/dist-*/
+/frontend/test-results/
+/frontend/test-results-*/
+/2026-2_INF513-P2_grupo09sa.tar.gz
+.env*
+!.env.example

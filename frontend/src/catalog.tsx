@@ -1,0 +1,165 @@
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { download, request } from './api'
+import { useSession } from './session'
+import { fields, Form, Feedback, items, options, queryPath, Result, Table, useAction, useData, validatePdf, type Field, type Row } from './ui'
+
+const choices = (values: string[]): [string, string][] => values.map(value => [value, value])
+const text = (name: string, label: string, optional = false): Field => ({ name, label, optional })
+const select = (name: string, label: string, values: string[]): Field => ({ name, label, options: choices(values) })
+const number = (name: string, label: string, min = 0): Field => ({ name, label, type: 'number', min })
+
+export const states = ['BORRADOR', 'ABIERTA', 'CERRADA', 'CANCELADA', 'FINALIZADA']
+const types = ['DOCENCIA_ASIGNATURA', 'DOCENCIA_SALA_COMPUTO', 'LABORATORIO_SERVICIO']
+const convocatoria: Field[] = [text('cod_convocatoria', 'Código'), text('titulo', 'Título'), text('gestion', 'Gestión', true),
+  select('tipo_auxiliatura', 'Tipo de auxiliatura', types), select('estado', 'Estado', states),
+  { name: 'fecha_inicio', label: 'Fecha inicial', type: 'date' }, { name: 'fecha_fin', label: 'Fecha final', type: 'date' },
+  number('plazas_totales', 'Plazas totales'), number('max_postulaciones', 'Máximo de postulaciones', 1),
+  number('costo_inscripcion', 'Costo de inscripción (BOB)')]
+const cargo: Field[] = [text('sigla', 'Sigla'), text('nombre', 'Nombre del cargo'), text('carrera_area', 'Carrera o área'),
+  select('tipo_cargo', 'Tipo de cargo', ['ASIGNATURA', 'SALA_COMPUTO', 'LABORATORIO'])]
+
+function populate(schema: Field[], row?: Row) {
+  return row ? schema.slice(1).map(field => ({ ...field, defaultValue: String(row[field.name] ?? '') })) : schema
+}
+
+export function Convocatorias() {
+  const { menu } = useSession()
+  const permission = menu.find(item => item.cod_menu === 'MENU_CONVOCATORIAS')
+  const [params, setParams] = useSearchParams()
+  const [filter, setFilter] = useState<Row>({})
+  const [edit, setEdit] = useState<Row>()
+  const [editCargo, setEditCargo] = useState<Row>()
+  const code = params.get('seleccion')
+  const cargoCode = params.get('cargo')
+  const list = useData<unknown>(queryPath('/convocatorias', filter))
+  const detail = useData<Row>(code ? '/convocatorias/' + encodeURIComponent(code) : '')
+  const cargos = useData<unknown>(permission ? '/cargos' : '')
+  const action = useAction()
+  const activeCargo = items(cargos.data).find(row => row.sigla === cargoCode)
+  const send = (path: string, method: string, body?: unknown) => void action.run(async () => {
+    try { await request(path, method, body) }
+    finally { list.refresh(); detail.refresh(); cargos.refresh() }
+  })
+  return <>
+    <h1>Convocatorias</h1>
+    <Feedback action={action} />
+    <Form fields={[text('gestion', 'Gestión', true), { ...select('estado', 'Estado', states), optional: true },
+      { ...select('tipo_auxiliatura', 'Tipo', types), optional: true }]} submit="Filtrar convocatorias" busy={false} onSubmit={data => setFilter(fields(data))} />
+    <Result query={list}><Table rows={items(list.data)} columns={{ titulo: 'Convocatoria', gestion: 'Gestión', estado: 'Estado', fecha_fin: 'Cierre' }}
+      actions={row => <button onClick={() => setParams({ seleccion: String(row.cod_convocatoria) })}>Ver ofertas</button>} /></Result>
+    {code && <Result query={detail}>{detail.data && <section className="card">
+      <h2>{String(detail.data.titulo)}</h2>
+      <p>Inscripción: {String(detail.data.costo_inscripcion)} BOB</p>
+      <Link to={'/postulaciones?convocatoria=' + encodeURIComponent(code)}>Postular</Link>
+      {permission?.puede_escribir && <button onClick={() => setEdit(detail.data)}>Editar convocatoria</button>}
+      {items(detail.data.ofertas).map(offer => {
+        const path = '/convocatorias/' + encodeURIComponent(code) + '/ofertas/' + encodeURIComponent(String(offer.sigla_cargo))
+        return <section key={String(offer.sigla_cargo)} className="offer">
+          <h3>{String(offer.sigla_cargo)} · {String((offer.cargo as Row | undefined)?.nombre ?? '')}</h3>
+          <p>Plazas: {String(offer.plazas)}</p>
+          <Table rows={items(offer.areas_examen)} columns={{ area: 'Área de examen', peso: 'Peso (%)' }}
+            actions={permission?.puede_escribir ? area => <button onClick={() => send(path + '/areas/' + encodeURIComponent(String(area.area)), 'DELETE')}>Retirar área</button> : undefined} />
+          {permission?.puede_escribir && <details><summary>Configurar oferta</summary>
+            <Form fields={[text('area', 'Área de examen'), { ...number('peso', 'Peso (%)', 0.01), max: 100 }]}
+              busy={action.busy} submit="Guardar área" onSubmit={data => send(path + '/areas', 'POST', fields(data, ['peso']))} />
+            <button onClick={() => send(path, 'DELETE')}>Retirar oferta</button>
+          </details>}
+        </section>
+      })}
+      {permission?.puede_escribir && <Form fields={[{ name: 'sigla_cargo', label: 'Cargo de la oferta', options: options(items(cargos.data), 'sigla', 'nombre') },
+        number('plazas', 'Plazas de la oferta')]} busy={action.busy} submit="Guardar oferta"
+        onSubmit={data => send('/convocatorias/' + encodeURIComponent(code) + '/ofertas', 'POST', fields(data, ['plazas']))} />}
+    </section>}</Result>}
+    {permission && <section className="card"><h2>Cargos</h2><Result query={cargos}>
+      <Table rows={items(cargos.data)} columns={{ sigla: 'Sigla', nombre: 'Cargo', carrera_area: 'Área' }}
+        actions={permission.puede_escribir ? row => <button onClick={() => setEditCargo(row)}>Editar cargo</button> : undefined} />
+      {activeCargo && <p>Resultado seleccionado: {String(activeCargo.nombre)}</p>}
+    </Result></section>}
+    {permission?.puede_escribir && <>
+      <details className="card" open={edit ? true : undefined}><summary>{edit ? 'Editar convocatoria' : 'Nueva convocatoria'}</summary>
+        {edit && <button onClick={() => setEdit(undefined)}>Nueva convocatoria</button>}
+        <Form key={String(edit?.cod_convocatoria ?? 'nueva')} fields={populate(convocatoria, edit)} busy={action.busy} submit="Guardar convocatoria"
+          onSubmit={data => send(edit ? '/convocatorias/' + encodeURIComponent(String(edit.cod_convocatoria)) : '/convocatorias', edit ? 'PUT' : 'POST',
+            fields(data, ['plazas_totales', 'max_postulaciones', 'costo_inscripcion']))} />
+      </details>
+      <details className="card" open={editCargo ? true : undefined}><summary>{editCargo ? 'Editar cargo' : 'Nuevo cargo'}</summary>
+        {editCargo && <button onClick={() => setEditCargo(undefined)}>Nuevo cargo</button>}
+        <Form key={String(editCargo?.sigla ?? 'nuevo')} fields={populate(cargo, editCargo)} busy={action.busy} submit="Guardar cargo"
+          onSubmit={data => send(editCargo ? '/cargos/' + encodeURIComponent(String(editCargo.sigla)) : '/cargos', editCargo ? 'PUT' : 'POST', fields(data))} />
+      </details>
+    </>}
+  </>
+}
+
+export function Documentos() {
+  const { menu } = useSession()
+  const writable = menu.some(item => item.cod_menu === 'MENU_DOCUMENTOS' && item.puede_escribir)
+  const [params] = useSearchParams()
+  const [edit, setEdit] = useState<Row>()
+  const list = useData<unknown>('/documentos')
+  const action = useAction()
+  return <><h1>Documentos normativos</h1><Feedback action={action} />
+    <Result query={list}><div className="cards">{items(list.data).map(row => {
+      const code = String(row.cod_documento)
+      return <article className="card" key={code} data-selected={params.get('seleccion') === code}>
+        <p className="eyebrow">{code} · Versión {String(row.version)}</p>
+        <h2>{String(row.titulo)}</h2><p>{String(row.descripcion ?? '')}</p>
+        <p>{String(row.actualizado_en ?? '')} · {String(row.actualizado_por ?? '')}</p>
+        <button onClick={() => void action.run(() => download('/documentos/' + encodeURIComponent(code) + '/descargar', code), 'Descarga solicitada.')}>Descargar PDF</button>
+        {writable && <button onClick={() => setEdit(row)}>Actualizar versión</button>}
+      </article>
+    })}</div></Result>
+    {writable && <section className="card"><h2>{edit ? 'Actualizar ' + edit.cod_documento : 'Publicar normativa'}</h2>
+      {edit && <button onClick={() => setEdit(undefined)}>Nuevo documento</button>}
+      <Form key={String(edit?.cod_documento ?? 'nuevo')} fields={[
+        ...(edit ? [] : [text('cod_documento', 'Código del documento')]),
+        { ...text('titulo', 'Título'), defaultValue: String(edit?.titulo ?? '') },
+        { ...text('descripcion', 'Descripción', true), defaultValue: String(edit?.descripcion ?? '') },
+        { name: 'archivo', label: 'Documento PDF', type: 'file' },
+      ]} busy={action.busy} submit="Publicar PDF" onSubmit={data => void action.run(async () => {
+        validatePdf(data, 15)
+        await request(edit ? '/documentos/' + encodeURIComponent(String(edit.cod_documento)) + '/actualizar' : '/documentos', 'POST', data)
+        list.refresh()
+      })} />
+    </section>}
+  </>
+}
+
+export function Usuarios() {
+  const { menu, perfil } = useSession()
+  const writable = menu.some(item => item.cod_menu === 'MENU_USUARIOS' && item.puede_escribir)
+  const [filters, setFilters] = useState<Row>({})
+  const [edit, setEdit] = useState<Row>()
+  const list = useData<unknown>(queryPath('/usuarios', filters))
+  const roles = useData<unknown>('/roles')
+  const action = useAction()
+  const form: Field[] = [
+    ...(edit ? [] : [{ ...text('ci', 'Cédula de identidad'), pattern: '[0-9]+' }]),
+    ...[['registro', 'Registro'], ['nombres', 'Nombres'], ['apellidos', 'Apellidos'], ['correo', 'Correo'], ['telefono', 'Teléfono']]
+      .map(([name, label]) => ({ ...text(name, label, ['registro', 'telefono'].includes(name)), type: name === 'correo' ? 'email' : 'text', defaultValue: String(edit?.[name] ?? '') })),
+    { name: 'cod_rol', label: 'Rol', options: options(items(roles.data), 'cod_rol', 'nombre'), defaultValue: String(edit?.cod_rol ?? '') },
+    { name: 'password', label: 'Contraseña', type: 'password', optional: Boolean(edit) },
+  ]
+  return <><h1>Usuarios</h1><Feedback action={action} />
+    <Form fields={[text('q', 'CI, registro, nombre o correo', true),
+      { name: 'rol', label: 'Filtrar por rol', options: options(items(roles.data), 'cod_rol', 'nombre'), optional: true },
+      { name: 'activo', label: 'Estado', options: [['true', 'Activo'], ['false', 'Inactivo']], optional: true }]}
+      submit="Buscar usuarios" busy={false} onSubmit={data => setFilters(fields(data))} />
+    <Result query={list}><Table rows={items(list.data)} columns={{ ci: 'CI', nombres: 'Nombres', apellidos: 'Apellidos', correo: 'Correo', cod_rol: 'Rol', activo: 'Activo' }}
+      actions={writable ? row => <><button onClick={() => setEdit(row)}>Editar usuario</button>
+        {row.ci !== perfil?.ci && <button onClick={() => void action.run(async () => {
+          await request('/usuarios/' + encodeURIComponent(String(row.ci)) + '/estado', 'PATCH', { activo: !row.activo })
+          list.refresh()
+        })}>{row.activo ? 'Desactivar' : 'Activar'}</button>}</> : undefined} /></Result>
+    {writable && <section className="card"><h2>{edit ? 'Editar ' + edit.ci : 'Nuevo usuario'}</h2>
+      {edit && <button onClick={() => setEdit(undefined)}>Nuevo usuario</button>}
+      <Form key={String(edit?.ci ?? 'nuevo')} fields={form} submit="Guardar usuario" busy={action.busy} onSubmit={data => void action.run(async () => {
+        const body = fields(data)
+        if (body.password && String(body.password).length < 8) throw new Error('Use al menos ocho caracteres en la contraseña.')
+        await request(edit ? '/usuarios/' + encodeURIComponent(String(edit.ci)) : '/usuarios', edit ? 'PUT' : 'POST', body)
+        list.refresh()
+      })} />
+    </section>}
+  </>
+}

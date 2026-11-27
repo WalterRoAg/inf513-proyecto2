@@ -35,6 +35,7 @@ class ConvocatoriaController extends ApiController
     {
         $convocatoria = $this->consulta($request)->where('cod_convocatoria', $codigo)->firstOrFail();
         $convocatoria->inscripcion_abierta = NormativaAcademica::vigentes(DB::table('convocatoria')->where('cod_convocatoria', $codigo))->exists();
+        $convocatoria->tipo_cargo_esperado = NormativaAcademica::TIPOS_CARGO[$convocatoria->tipo_auxiliatura];
         $convocatoria->ofertas = DB::table('oferta')->where('cod_convocatoria', $codigo)->orderBy('sigla_cargo')->get();
         $areas = DB::table('area_examen')->where('cod_convocatoria', $codigo)->orderBy('area')->get()->groupBy('sigla_cargo');
         $cargos = DB::table('cargo')->whereIn('sigla', $convocatoria->ofertas->pluck('sigla_cargo'))->get()->keyBy('sigla');
@@ -61,6 +62,9 @@ class ConvocatoriaController extends ApiController
                 DB::table('convocatoria')->insert($datos);
             } else {
                 $actual = DB::table('convocatoria')->where('cod_convocatoria', $codigo)->lockForUpdate()->firstOrFail();
+                abort_if($datos['tipo_auxiliatura'] !== $actual->tipo_auxiliatura &&
+                    DB::table('oferta')->where('cod_convocatoria', $codigo)->exists(),
+                    409, 'Retire las ofertas antes de cambiar el tipo de auxiliatura.');
                 if (collect(['ppa_minimo', 'semestre_minimo'])->contains(fn ($campo) =>
                     isset($datos[$campo]) && ($actual->{$campo} === null || $datos[$campo] != $actual->{$campo}))) {
                     DB::table('oferta')->where('cod_convocatoria', $codigo)->orderBy('sigla_cargo')->lockForUpdate()->get();

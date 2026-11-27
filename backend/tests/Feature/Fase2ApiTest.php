@@ -43,7 +43,15 @@ class Fase2ApiTest extends TestCase
             ->assertJsonValidationErrors(['ci', 'correo']);
         $this->postJson('/api/usuarios', ['ci' => 'ABC'] + $datos)->assertUnprocessable()->assertJsonValidationErrors('ci');
         $this->getJson('/api/usuarios?rol=POSTULANTE&q=0008201')->assertOk()->assertJsonCount(1, 'data');
-        $this->putJson('/api/usuarios/0008201', array_diff_key($datos, array_flip(['ci', 'password'])))->assertOk();
+        $edicion = array_diff_key($datos, array_flip(['ci', 'password']));
+        $passwordOriginal = DB::table('usuario')->where('ci', '0008201')->value('password');
+        $this->putJson('/api/usuarios/0008201', $edicion + ['registro' => '172091', 'telefono' => '70000000'])
+            ->assertOk()->assertJsonPath('data.telefono', '70000000');
+        $this->putJson('/api/usuarios/0008201', $edicion + ['registro' => null, 'telefono' => null])->assertOk()
+            ->assertJsonPath('data.registro', null)->assertJsonPath('data.telefono', null);
+        $this->putJson('/api/usuarios/0008201', array_replace($edicion, ['correo' => 'admin@ficct.uagrm.edu.bo']))
+            ->assertUnprocessable()->assertJsonValidationErrors('correo');
+        $this->assertDatabaseHas('usuario', ['ci' => '0008201', 'password' => $passwordOriginal, 'correo' => 'fase2@example.org']);
         $this->patchJson('/api/usuarios/2000001/estado', ['activo' => false])->assertConflict();
         $this->putJson('/api/usuarios/2000001', [
             'nombres' => 'Carlos', 'apellidos' => 'Mendoza', 'correo' => 'decano@ficct.uagrm.edu.bo',
@@ -67,7 +75,14 @@ class Fase2ApiTest extends TestCase
         $this->postJson('/api/cargos', ['sigla' => ' lab-xx ', 'nombre' => 'Laboratorio', 'carrera_area' => 'FICCT', 'tipo_cargo' => 'LABORATORIO'])
             ->assertCreated()->assertJsonPath('data.sigla', 'LAB-XX');
         $this->putJson('/api/cargos/LAB-XX', ['activo' => false])->assertOk()->assertJsonPath('data.activo', false);
+        $this->postJson('/api/convocatorias/FASE2-VIGENTE/ofertas', ['sigla_cargo' => 'LAB-XX', 'plazas' => 1])
+            ->assertUnprocessable()->assertJsonValidationErrors('sigla_cargo');
         $this->postJson('/api/convocatorias/FASE2-VIGENTE/ofertas', ['sigla_cargo' => 'INF513', 'plazas' => 2])->assertOk();
+        $this->putJson('/api/cargos/INF513', ['tipo_cargo' => 'LABORATORIO'])->assertConflict();
+        $this->putJson('/api/convocatorias/FASE2-VIGENTE', [
+            'titulo' => 'Cambio de tipo', 'tipo_auxiliatura' => 'LABORATORIO_SERVICIO',
+            'fecha_inicio' => '2020-01-01', 'fecha_fin' => '2090-12-31', 'plazas_totales' => 2, 'costo_inscripcion' => 0,
+        ])->assertConflict();
         $this->postJson('/api/convocatorias/FASE2-VIGENTE/ofertas', ['sigla_cargo' => 'INF312', 'plazas' => 1])->assertConflict();
         $areas = '/api/convocatorias/FASE2-VIGENTE/ofertas/INF513/areas';
         $this->postJson($areas, ['area' => ' ESCRITO ', 'peso' => 60])->assertOk()->assertJsonPath('data.area', 'escrito');
@@ -112,7 +127,7 @@ class Fase2ApiTest extends TestCase
         foreach (['INF312', 'INF220', 'INF110'] as $cargo) {
             $this->postular('FASE2-PAGO', $cargo)->assertCreated();
         }
-        $this->postular('FASE2-PAGO', 'INF120')->assertConflict();
+        $this->postular('FASE2-PAGO', 'INF120', 'VIRTUAL')->assertConflict();
         $this->postular('FASE2-PAGO')->assertUnprocessable()->assertJsonValidationErrors('sigla_cargo');
         $id = $alta->json('data.postulacion.id');
         $pdfId = $alta->json('data.expediente.id');
@@ -160,6 +175,13 @@ class Fase2ApiTest extends TestCase
             ['Accept' => 'application/json'])->assertOk();
         $this->assertDatabaseHas('documento_normativo', ['cod_documento' => 'RES-021-2023', 'sha256' => hash('sha256', $contenido)]);
         $this->get($ruta.'/descargar')->assertOk();
+        $version = $this->postJson($ruta.'/actualizar', ['titulo' => 'Resolución con título corregido'])
+            ->assertOk()->assertJsonPath('data.sha256', hash('sha256', $contenido))->json('data.version');
+        $archivo = DB::table('documento_normativo')->where('cod_documento', 'RES-021-2023')->value('ruta_archivo');
+        Storage::disk('public')->put($archivo, '%PDF-1.4 alterado');
+        $this->postJson($ruta.'/actualizar', ['titulo' => 'Intento con archivo alterado'])->assertConflict();
+        $this->assertDatabaseHas('documento_normativo', ['cod_documento' => 'RES-021-2023', 'version' => $version,
+            'titulo' => 'Resolución con título corregido']);
     }
 
     public function test_evaluacion_ranking_desempate_y_adjudicacion_integrados(): void
@@ -189,21 +211,39 @@ class Fase2ApiTest extends TestCase
             }
             $this->como('evaluador')->postJson('/api/evaluacion/requisitos', ['postulacion_id' => $id] + $requisito)->assertCreated();
             $this->patchJson($ruta, ['estado' => 'APROBADO'])->assertConflict();
+            $this->patchJson($ruta, ['estado' => 'RECHAZADO'])->assertUnprocessable()->assertJsonValidationErrors('observacion');
             $this->patchJson($ruta, ['estado' => 'RECHAZADO', 'observacion' => 'Documentación pendiente.'])->assertOk()
                 ->assertJsonPath('data.estado', 'INHABILITADO');
+            if ($id === $primero) {
+                $this->como('postulante')->getJson('/api/postulaciones/'.$id)->assertOk()
+                    ->assertJsonPath('data.observacion', 'Documentación pendiente.');
+                $this->como('evaluador');
+            }
             foreach (array_keys(\App\Services\NormativaAcademica::REQUISITOS) as $codigo) {
                 $this->postJson('/api/evaluacion/requisitos', ['postulacion_id' => $id, 'requisito' => $codigo,
                     'valor_verificado' => ['PPA' => 75.50, 'ANTIGUEDAD' => 4][$codigo] ?? null] + $requisito)->assertCreated();
             }
             $this->patchJson($ruta, ['estado' => 'APROBADO'])->assertOk()->assertJsonPath('data.decision_evaluacion', 'APROBADO');
-            $this->como('decano')->postJson('/api/evaluacion/meritos', ['postulacion_id' => $id, 'criterio' => 'PPA', 'puntaje' => 90])->assertCreated();
+            $this->como('decano')->postJson('/api/evaluacion/meritos', [
+                'postulacion_id' => $id, 'criterio' => 'PPA', 'puntaje' => $id === $primero ? 90 : 85,
+            ])->assertCreated();
             $this->postJson('/api/evaluacion/meritos', ['postulacion_id' => $id, 'criterio' => 'MATERIA', 'puntaje' => 65])->assertCreated();
-            $resultado = $this->postJson('/api/evaluacion/examenes', ['postulacion_id' => $id, 'area' => 'general', 'puntaje' => 90])->assertCreated();
+            $resultado = $this->postJson('/api/evaluacion/examenes', [
+                'postulacion_id' => $id, 'area' => 'general', 'puntaje' => $id === $primero ? 90 : 92,
+            ])->assertCreated();
             self::assertEquals(86, $resultado->json('data.puntaje_final'));
             self::assertEquals(5, $resultado->json('data.evaluacion_version'));
         }
         $ranking = '/api/ranking/FASE2-RANKING';
+        $this->como('admin');
         $this->getJson($ranking)->assertOk()->assertJsonPath('data.0.empate_estado', 'EMPATE_PENDIENTE');
+        $this->postJson('/api/ranking/adjudicar', ['postulacion_id' => $primero, 'asignar' => true])->assertConflict();
+        $this->postJson('/api/ranking/desempate', [
+            'cod_convocatoria' => 'FASE2-RANKING', 'sigla_cargo' => 'INF513',
+            'postulaciones_ordenadas' => [$primero, $segundo], 'notas_examen' => [85.5, 85.5], 'justificacion' => 'Acta con nuevo empate.',
+        ])->assertOk();
+        $this->getJson($ranking)->assertOk()->assertJsonPath('data.0.empate_estado', 'EMPATE_PENDIENTE')
+            ->assertJsonPath('data.0.siguiente_postulacion_id', null);
         $this->postJson('/api/ranking/adjudicar', ['postulacion_id' => $primero, 'asignar' => true])->assertConflict();
         $this->postJson('/api/ranking/desempate', [
             'cod_convocatoria' => 'FASE2-RANKING', 'sigla_cargo' => 'INF513',
@@ -213,6 +253,7 @@ class Fase2ApiTest extends TestCase
         $this->postJson('/api/ranking/adjudicar', ['postulacion_id' => $primero, 'asignar' => true])->assertConflict();
         $this->postJson('/api/ranking/adjudicar', ['postulacion_id' => $segundo, 'asignar' => true])
             ->assertOk()->assertJsonPath('data.estado', 'GANADOR')->assertJsonPath('data.plaza_asignada', true);
+        $this->getJson('/api/postulaciones/'.$primero)->assertOk()->assertJsonPath('data.evaluacion_bloqueada', true);
         $this->postJson('/api/ranking/adjudicar', ['postulacion_id' => $segundo, 'asignar' => false])
             ->assertOk()->assertJsonPath('data.estado', 'HABILITADO')->assertJsonPath('data.plaza_asignada', false);
         $this->como('postulante')->getJson($ranking)->assertJsonMissingPath('data.0.candidatos.0.id')
@@ -349,10 +390,10 @@ class Fase2ApiTest extends TestCase
         return $ci;
     }
 
-    private function postular(string $codigo, string $sigla = 'INF513')
+    private function postular(string $codigo, string $sigla = 'INF513', string $modalidad = 'PRESENCIAL')
     {
         return $this->post('/api/postulaciones', [
-            'cod_convocatoria' => $codigo, 'sigla_cargo' => $sigla, 'modalidad' => 'PRESENCIAL',
+            'cod_convocatoria' => $codigo, 'sigla_cargo' => $sigla, 'modalidad' => $modalidad,
             'descripcion_expediente' => 'Expediente de prueba', 'archivo' => $this->pdf(),
         ], ['Accept' => 'application/json']);
     }

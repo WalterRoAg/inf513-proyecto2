@@ -13,7 +13,11 @@ class EscriturasAcademicas
     public function guardarOferta(string $convocatoria, string $cargo, int $plazas): void
     {
         $this->transaccion(function (Connection $db) use ($convocatoria, $cargo, $plazas): void {
-            $this->bloquearConvocatoria($db, $convocatoria);
+            $actual = $this->bloquearConvocatoria($db, $convocatoria);
+            $tipoCargo = $db->table('cargo')->where('sigla', $cargo)->lockForUpdate()->firstOrFail()->tipo_cargo;
+            if ($tipoCargo !== NormativaAcademica::TIPOS_CARGO[$actual->tipo_auxiliatura]) {
+                throw ValidationException::withMessages(['sigla_cargo' => 'El cargo no corresponde al tipo de auxiliatura de la convocatoria.']);
+            }
             $clave = $this->oferta($convocatoria, $cargo);
             $db->table('oferta')->where($clave)->lockForUpdate()->first();
             abort_if($db->table('postulacion')->where($clave)->where('plaza_asignada', true)->count() > $plazas, 409,
@@ -30,11 +34,10 @@ class EscriturasAcademicas
                 abort(409, 'El cupo es menor que las plazas ofertadas.');
             }
             $maximo = min(4, $maximo);
-            foreach (['PRESENCIAL', 'VIRTUAL'] as $modalidad) {
-                abort_if($db->table('postulacion')->where('cod_convocatoria', $codigo)
-                    ->whereIn('modalidad', [$modalidad, 'AMBAS'])->groupBy('postulante_ci')
-                    ->havingRaw('COUNT(*) > ?', [$maximo])->exists(), 409, 'El máximo es menor que las postulaciones por modalidad.');
-            }
+            $maximoActual = $db->table('convocatoria')->where('cod_convocatoria', $codigo)->value('max_postulaciones');
+            abort_if($maximo < $maximoActual && $db->table('postulacion')->where('cod_convocatoria', $codigo)
+                ->groupBy('postulante_ci')->havingRaw('COUNT(*) > ?', [$maximo])->exists(),
+                409, 'El máximo es menor que las postulaciones registradas por estudiante.');
             $db->table('convocatoria')->where('cod_convocatoria', $codigo)
                 ->update(['plazas_totales' => $plazas, 'max_postulaciones' => $maximo]);
         });

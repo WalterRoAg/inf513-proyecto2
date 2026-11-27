@@ -45,6 +45,11 @@ class Fase3PagosTest extends TestCase
         $this->postJson('/api/pagos/planes', $plan)->assertCreated()->assertJsonPath('data.cod_plan', 'PLAN-TRES');
         $this->putJson('/api/pagos/planes/PLAN-TRES', ['activo' => false])->assertOk();
         $this->getJson('/api/pagos/planes')->assertOk()->assertJsonCount(2, 'data');
+        $this->getJson('/api/pagos/planes?incluir_inactivos=1')->assertOk()->assertJsonCount(3, 'data')
+            ->assertJsonFragment(['cod_plan' => 'PLAN-TRES', 'activo' => false]);
+        $this->putJson('/api/pagos/planes/PLAN-TRES', ['activo' => true])->assertOk();
+        $this->como('4000001')->getJson('/api/pagos/planes?incluir_inactivos=1')->assertForbidden();
+        $this->getJson('/api/pagos/planes')->assertOk()->assertJsonCount(3, 'data');
     }
 
     public function test_contado_repetido_y_fallo_definitivo_en_espanol(): void
@@ -91,6 +96,13 @@ class Fase3PagosTest extends TestCase
         $cuota = $r->json('data.cuotas.1.id');
         $id = $r->json('data.transaccion.id');
         $this->assertDatabaseHas('bitacora_auditoria', ['accion' => 'PAGO_EXITOSO', 'usuario_ci' => '2000001']);
+        $this->getJson('/api/pagos/transacciones?usuario_ci=4000001&cod_convocatoria=FASE3-PAGO')->assertOk()
+            ->assertJsonPath('data.0.postulante.ci', '4000001')
+            ->assertJsonPath('data.0.postulacion.convocatoria', 'Pago de prueba');
+        $this->getJson("/api/pagos/transacciones/$id/comprobante")->assertOk()
+            ->assertJsonPath('data.postulante.ci', '4000001')
+            ->assertJsonPath('data.registrado_por.ci', '2000001')
+            ->assertJsonPath('data.postulacion.cod_convocatoria', 'FASE3-PAGO');
         $this->postJson("/api/pagos/cuotas/$cuota/pagar")->assertForbidden();
 
         $this->como('4000001');

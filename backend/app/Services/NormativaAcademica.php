@@ -7,6 +7,12 @@ use Illuminate\Support\Facades\DB;
 
 class NormativaAcademica
 {
+    public const TIPOS_CARGO = [
+        'DOCENCIA_ASIGNATURA' => 'ASIGNATURA',
+        'DOCENCIA_SALA_COMPUTO' => 'SALA_COMPUTO',
+        'LABORATORIO_SERVICIO' => 'LABORATORIO',
+    ];
+
     public const REQUISITOS = [
         'PPA' => 'PPA o promedio mínimo aplicable',
         'ANTIGUEDAD' => 'Antigüedad académica o semestre requerido',

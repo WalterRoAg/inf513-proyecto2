@@ -147,6 +147,7 @@ class OperacionAcademicaRequest extends FormRequest
         return [
             'required' => 'El campo :attribute es obligatorio.',
             'required_with' => 'El campo :attribute es obligatorio.',
+            'observacion.required_if' => 'Indique el motivo del rechazo.',
             'string' => 'El campo :attribute debe ser texto.',
             'max' => 'El campo :attribute supera el límite de :max.',
             'min' => 'El campo :attribute debe cumplir el mínimo de :min.',

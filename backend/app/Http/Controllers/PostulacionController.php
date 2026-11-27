@@ -36,6 +36,9 @@ class PostulacionController extends ApiController
         $fila->requisitos = DB::table('evaluacion_requisito')->where('postulacion_id', $id)->orderBy('id')->get();
         $fila->checklist = \App\Services\NormativaAcademica::checklist($id);
         $fila->cumple_checklist = collect($fila->checklist)->every(fn ($r) => $r['cumple'] === true && trim((string) $r['observacion']) !== '');
+        $fila->evaluacion_bloqueada = DB::table('postulacion')->where([
+            'cod_convocatoria' => $fila->cod_convocatoria, 'sigla_cargo' => $fila->sigla_cargo, 'plaza_asignada' => true,
+        ])->exists();
         $fila->meritos = DB::table('merito')->where('postulacion_id', $id)->orderBy('id')->get();
         $fila->examenes = DB::table('examen')->where('postulacion_id', $id)->orderBy('id')->get();
         $fila->desempate = DB::table('desempate')->where('postulacion_id', $id)->first();

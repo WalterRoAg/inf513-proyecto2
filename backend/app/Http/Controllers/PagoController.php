@@ -69,9 +69,16 @@ class PagoController extends ApiController
         });
     }
 
-    public function planes()
+    public function planes(Request $request)
     {
-        return $this->ok(DB::table('plan_pago')->where('activo', true)->orderBy('cod_plan')->get());
+        $incluirInactivos = $request->boolean('incluir_inactivos');
+        if ($incluirInactivos) {
+            AccesoAcademico::permiso($request, AccesoAcademico::autoridad($request->user()));
+        }
+
+        return $this->ok(DB::table('plan_pago')
+            ->when(!$incluirInactivos, fn ($query) => $query->where('activo', true))
+            ->orderBy('cod_plan')->get());
     }
 
     public function guardarPlan(PagoRequest $request, ?string $codigo = null)

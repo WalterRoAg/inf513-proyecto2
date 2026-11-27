@@ -40,10 +40,13 @@ class HistorialPagos
                 ->get(['p.id', 'p.estado', 'p.cod_convocatoria', 'p.sigla_cargo', 'c.titulo as convocatoria', 'g.nombre as cargo'])->keyBy('id');
             $titulares = DB::table('usuario')->whereIn('ci', $pagos->pluck('usuario_ci'))
                 ->get(['ci', 'nombres', 'apellidos'])->keyBy('ci');
+            $registradores = DB::table('usuario')->whereIn('ci', $inscripciones
+                ->filter(fn ($intento) => $intento->actor_ci !== $intento->titular_ci)->pluck('actor_ci')->unique())
+                ->get(['ci', 'nombres', 'apellidos'])->keyBy('ci');
             $metodos = DB::table('metodo_pago')->whereIn('id', $pagos->pluck('metodo_pago_id')->filter())
                 ->get(['id', 'usuario_ci', 'tipo', 'marca', 'ultimos_digitos'])->keyBy('id');
 
-            return $pagos->reverse()->values()->map(function ($pago) use ($cuotas, $planes, $postulaciones, $titulares, $metodos, $inscripciones) {
+            return $pagos->reverse()->values()->map(function ($pago) use ($cuotas, $planes, $postulaciones, $titulares, $metodos, $inscripciones, $registradores) {
                 $pago->cuotas = $cuotas->get($pago->id, collect());
                 $pago->plan = $planes->get($pago->cod_plan);
                 $pago->postulacion = $postulaciones->get($pago->postulacion_id);
@@ -55,6 +58,8 @@ class HistorialPagos
                     $pago->metodo_pago_id = null;
                 }
                 $inscripcion = $inscripciones->get($pago->id);
+                $pago->registrado_por = $inscripcion && $inscripcion->actor_ci !== $pago->usuario_ci
+                    ? $registradores->get($inscripcion->actor_ci) : null;
                 if ($inscripcion) {
                     $datos = json_decode($inscripcion->datos, true, flags: JSON_THROW_ON_ERROR);
                     $pago->plan = (array) $pago->plan;

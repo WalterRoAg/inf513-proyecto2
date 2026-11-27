@@ -448,14 +448,9 @@ DECLARE
 BEGIN
     SELECT LEAST(max_postulaciones, 4) INTO v_max FROM convocatoria
       WHERE cod_convocatoria = NEW.cod_convocatoria FOR UPDATE;
-    IF EXISTS (
-        SELECT 1 FROM unnest(ARRAY['PRESENCIAL','VIRTUAL']) AS m(modalidad)
-        WHERE NEW.modalidad IN (m.modalidad, 'AMBAS')
-          AND (SELECT COUNT(*) FROM postulacion p WHERE p.cod_convocatoria = NEW.cod_convocatoria
-            AND p.postulante_ci = NEW.postulante_ci AND p.id IS DISTINCT FROM NEW.id
-            AND p.modalidad IN (m.modalidad, 'AMBAS')) >= v_max
-    ) THEN
-        RAISE EXCEPTION 'Se ha alcanzado el máximo de postulaciones por convocatoria y modalidad';
+    IF (SELECT COUNT(*) FROM postulacion
+        WHERE cod_convocatoria = NEW.cod_convocatoria AND postulante_ci = NEW.postulante_ci) >= v_max THEN
+        RAISE EXCEPTION 'Se ha alcanzado el máximo de postulaciones por convocatoria';
     END IF;
     RETURN NEW;
 END;

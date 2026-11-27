@@ -26,7 +26,10 @@ class CargoController extends ApiController
             if ($sigla === null) {
                 DB::table('cargo')->insert($datos);
             } else {
-                DB::table('cargo')->where('sigla', $sigla)->lockForUpdate()->firstOrFail();
+                $actual = DB::table('cargo')->where('sigla', $sigla)->lockForUpdate()->firstOrFail();
+                abort_if(isset($datos['tipo_cargo']) && $datos['tipo_cargo'] !== $actual->tipo_cargo &&
+                    DB::table('oferta')->where('sigla_cargo', $sigla)->exists(),
+                    409, 'Retire las ofertas antes de cambiar el tipo de cargo.');
                 DB::table('cargo')->where('sigla', $sigla)->update($datos);
             }
 

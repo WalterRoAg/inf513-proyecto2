@@ -9,6 +9,8 @@ use Illuminate\Validation\ValidationException;
 
 class ArchivosPdf
 {
+    public const MAX_NORMATIVO_BYTES = 30 * 1024 * 1024;
+
     public function recibir(UploadedFile $archivo): array
     {
         $bytes = $archivo->get();
@@ -41,7 +43,7 @@ class ArchivosPdf
         $flujo = $storage->readStream($ruta);
         abort_unless(is_resource($flujo), 404);
         try {
-            $maximo = $disco === 'local' ? 5 * 1024 * 1024 : 30 * 1024 * 1024;
+            $maximo = $disco === 'local' ? 5 * 1024 * 1024 : self::MAX_NORMATIVO_BYTES;
             $bytes = stream_get_contents($flujo, $maximo + 1);
         } finally {
             fclose($flujo);

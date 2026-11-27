@@ -80,10 +80,12 @@ class DocumentoNormativoController extends ApiController
     {
         $disco = Storage::disk('public');
         abort_unless($disco->exists($anterior->ruta_archivo), 409, 'El PDF vigente no está disponible.');
+        abort_if($disco->size($anterior->ruta_archivo) > ArchivosPdf::MAX_NORMATIVO_BYTES, 409, 'El PDF vigente supera el tamaño permitido.');
         $bytes = $disco->get($anterior->ruta_archivo);
-        abort_if(strlen($bytes) > 15 * 1024 * 1024, 409, 'El PDF vigente supera el tamaño permitido.');
+        abort_unless(is_string($bytes) && strlen($bytes) <= ArchivosPdf::MAX_NORMATIVO_BYTES
+            && hash_equals((string) $anterior->sha256, hash('sha256', $bytes)), 409, 'El PDF vigente no superó la verificación de integridad.');
 
-        return [$bytes, hash('sha256', $bytes), $anterior->nombre_archivo];
+        return [$bytes, $anterior->sha256, $anterior->nombre_archivo];
     }
 
     private function bloquearCodigo(string $codigo): void

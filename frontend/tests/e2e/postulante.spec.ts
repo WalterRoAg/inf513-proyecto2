@@ -37,8 +37,8 @@ test('POSTULANTE consulta normativa, postula con PDF y reanuda el mismo cobro', 
     await page.goto(base + 'postulaciones?convocatoria=' + code)
     await page.getByLabel('Oferta', { exact: true }).selectOption(cargo)
     await page.getByLabel('Modalidad').selectOption('PRESENCIAL')
-    await page.getByLabel('Descripción del expediente').first().fill('Expediente de prueba')
-    await page.getByLabel('Expediente PDF').first().setInputFiles(pdf)
+    await page.getByLabel('Documento inicial', { exact: true }).selectOption('Carta de solicitud')
+    await page.getByLabel('Archivo PDF', { exact: true }).setInputFiles(pdf)
     const saved = page.waitForResponse(response => response.url() === api + '/postulaciones' && response.request().method() === 'POST')
     await page.getByRole('button', { name: 'Enviar postulación' }).click()
     const response = await saved
@@ -48,9 +48,26 @@ test('POSTULANTE consulta normativa, postula con PDF y reanuda el mismo cobro', 
   }
 
   const id = await apply('INF513')
+  const expediente = page.getByRole('region', { name: 'Documentos del expediente' })
+  const carta = expediente.locator('section').filter({ has: page.getByRole('heading', { name: 'Carta de solicitud', exact: true }) })
+  const historico = expediente.locator('section').filter({ has: page.getByRole('heading', { name: 'Histórico académico', exact: true }) })
+  await expect(carta.getByText('Adjuntado', { exact: true })).toBeVisible()
+  await expect(historico.getByText('Pendiente', { exact: true })).toBeVisible()
+  await expect(expediente.getByRole('heading', { name: 'Currículum vitae con respaldos' })).toHaveCount(0)
   const privateDownload = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Descargar expediente' }).click()
-  expect((await privateDownload).suggestedFilename()).toMatch(/^expediente-/)
+  await carta.getByRole('button', { name: 'Descargar expediente', exact: true }).click()
+  expect((await privateDownload).suggestedFilename()).toBe(pdf.name)
+
+  await historico.getByLabel('PDF: Histórico académico').setInputFiles(pdf)
+  await historico.getByRole('button', { name: 'Adjuntar PDF', exact: true }).click()
+  await expect(historico.getByText('Adjuntado', { exact: true })).toBeVisible()
+
+  const legacy = await request.post(api + '/postulaciones/' + id + '/expedientes', {
+    headers: auth, multipart: { descripcion_expediente: 'Expediente combinado anterior', archivo: pdf },
+  })
+  expect(legacy.status()).toBe(201)
+  await page.reload()
+  await expect(expediente.getByText('Expediente combinado anterior', { exact: true })).toBeVisible()
   const detail = await send(request, auth, 'GET', '/postulaciones/' + id)
   const locked = await request.get(api + '/expedientes/' + detail.expedientes[0].id + '/descargar', { headers: { Accept: 'application/json' } })
   expect(locked.status()).toBe(401)

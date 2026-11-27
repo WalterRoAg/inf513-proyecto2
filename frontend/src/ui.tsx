@@ -54,7 +54,8 @@ export function useAction() {
       setBusy(false)
     }
   }
-  return { busy, message, errors, run }
+  const reset = () => { setMessage(''); setErrors({}) }
+  return { busy, message, errors, run, reset }
 }
 
 export function Feedback({ action }: { action: ReturnType<typeof useAction> }) {
@@ -62,7 +63,7 @@ export function Feedback({ action }: { action: ReturnType<typeof useAction> }) {
     <p key={key} id={'error-' + key}>{messages.join(' ')}</p>)}</div>
 }
 
-export type Field = { name: string; label: string; type?: string; optional?: boolean; options?: [string, string][]; defaultValue?: string; max?: number; min?: number; pattern?: string; example?: string }
+export type Field = { name: string; label: string; type?: string; optional?: boolean; options?: [string, string][]; defaultValue?: string; max?: number; min?: number; pattern?: string; example?: string; autoComplete?: string }
 
 const fieldExamples: Record<string, string> = {
   ci: '9876543',
@@ -121,7 +122,7 @@ const fieldExamples: Record<string, string> = {
   fecha_hasta: '30/11/2026',
 }
 
-export function Form({ fields, submit, onSubmit, busy, busyLabel, errors = {} }: { fields: Field[]; submit: string; onSubmit: (data: FormData) => void; busy: boolean; busyLabel?: string; errors?: Record<string, string[]> }) {
+export function Form({ fields, submit, onSubmit, busy, busyLabel, errors = {}, inlineErrors = false }: { fields: Field[]; submit: string; onSubmit: (data: FormData) => void; busy: boolean; busyLabel?: string; errors?: Record<string, string[]>; inlineErrors?: boolean }) {
   const formId = useId()
   function handle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -132,18 +133,20 @@ export function Form({ fields, submit, onSubmit, busy, busyLabel, errors = {} }:
       const example = 'Ej.: ' + (field.example ?? fieldExamples[field.name] ?? field.label)
       const nativeHint = field.type === 'date' || field.type === 'file'
       const hintId = formId + '-' + field.name
-      const descriptions = [errors[field.name] ? 'error-' + field.name : '', nativeHint ? hintId : ''].filter(Boolean).join(' ')
+      const errorId = inlineErrors ? hintId + '-error' : 'error-' + field.name
+      const descriptions = [errors[field.name] ? errorId : '', nativeHint ? hintId : ''].filter(Boolean).join(' ')
       return <label key={field.name}>{field.label}
         {field.options ? <select name={field.name} aria-label={field.label} defaultValue={field.defaultValue || ''} required={!field.optional}
           aria-invalid={Boolean(errors[field.name])} aria-describedby={descriptions || undefined}>
           <option value="">{example}</option>
           {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select> : <input name={field.name} type={field.type || 'text'} required={!field.optional}
-          aria-label={nativeHint ? field.label : undefined} placeholder={nativeHint ? undefined : example}
+          aria-label={nativeHint || inlineErrors ? field.label : undefined} placeholder={nativeHint ? undefined : example}
           aria-invalid={Boolean(errors[field.name])} aria-describedby={descriptions || undefined}
-          defaultValue={field.defaultValue} min={field.min} max={field.max} pattern={field.pattern}
+          defaultValue={field.defaultValue} min={field.min} max={field.max} pattern={field.pattern} autoComplete={field.autoComplete}
           step={field.type === 'number' ? 'any' : undefined} accept={field.type === 'file' ? '.pdf,application/pdf' : undefined} />}
         {nativeHint && <small id={hintId} className="field-example">{example}</small>}
+        {inlineErrors && errors[field.name] && <small id={errorId} className="field-error">{errors[field.name].join(' ')}</small>}
       </label>
     })}
     <button className="primary" disabled={busy}>{busy && busyLabel ? busyLabel : submit}</button>

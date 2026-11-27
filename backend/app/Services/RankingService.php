@@ -43,10 +43,10 @@ class RankingService
                     ->on('d.puntaje', '=', 'postulacion.puntaje_final');
             })
             ->join('usuario as u', 'u.ci', '=', 'postulacion.postulante_ci')
-            ->orderByDesc('puntaje_final')->orderByDesc('puntaje_examen')
+            ->orderByDesc('puntaje_final')
             ->orderByRaw('d.prioridad ASC NULLS LAST')->orderBy('postulacion.id')
             ->get(['postulacion.*', 'd.prioridad', 'd.nota_examen as nota_desempate', 'u.nombres', 'u.apellidos']);
-        $grupos = $candidatos->groupBy(fn ($fila) => implode('|', [$fila->puntaje_final, $fila->puntaje_examen]));
+        $grupos = $candidatos->groupBy('puntaje_final');
         $antes = 0;
 
         return $grupos->values()->map(function (Collection $filas) use (&$antes, $oferta) {

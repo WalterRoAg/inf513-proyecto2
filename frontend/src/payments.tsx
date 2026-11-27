@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, apiUrl } from './api'
 import { failure, request } from './api'
+import { PaymentReceipt, paymentHolder } from './payment-receipt'
 import { useSession } from './session'
 import { Feedback, fields, Form, items, options, queryPath, Result, Table, useAction, useData, type Row } from './ui'
 
@@ -209,9 +210,12 @@ function CheckoutReturn({ onSettled }: { onSettled: () => void }) {
 }
 
 export function Pagos() {
+  const { perfil } = useSession()
   const [revision, setRevision] = useState(0)
   const settled = useCallback(() => setRevision(value => value + 1), [])
-  return <><h1>Pagos y planes</h1><CheckoutReturn onSettled={settled} /><PaymentHistory key={revision} /></>
+  return <><h1>Pagos y planes</h1>
+    {perfil?.cod_rol === 'POSTULANTE' && <CheckoutReturn onSettled={settled} />}
+    <PaymentHistory key={revision} /></>
 }
 
 function PaymentHistory() {
@@ -223,9 +227,11 @@ function PaymentHistory() {
   const [editPlan, setEditPlan] = useState<Row>()
   const [receipt, setReceipt] = useState<Row>()
   const dialog = useRef<HTMLDialogElement>(null)
-  const methods = useData<unknown>(methodsPath)
-  const plans = useData<unknown>(plansPath)
-  const config = useData<{ checkout: boolean }>('/pagos/configuracion')
+  const canPay = perfil?.cod_rol === 'POSTULANTE' && writable
+  const methods = useData<unknown>(canPay ? methodsPath : '')
+  const canManagePlans = authority && writable
+  const plans = useData<unknown>(canManagePlans ? plansPath + '?incluir_inactivos=1' : plansPath)
+  const config = useData<{ checkout: boolean }>(canPay ? '/pagos/configuracion' : '')
   const history = useData<unknown>(queryPath(historyPath, filter))
   const action = useAction()
   const refresh = () => { history.refresh(); methods.refresh(); plans.refresh() }
@@ -234,49 +240,57 @@ function PaymentHistory() {
     refresh()
   })
   const current = items(history.data).find(row => row.id === selected?.id)
+  const transactions = items(history.data).map(row => {
+    const application = row.postulacion as Row | null
+    return { ...row, titular: paymentHolder(row), convocatoria: application?.convocatoria, codigo_convocatoria: application?.cod_convocatoria }
+  })
   return <><Feedback action={action} />
-    <section className="card"><h2>Métodos de pago</h2><Result query={methods}><Table rows={items(methods.data)}
+    {canPay && <section className="card"><h2>Métodos de pago</h2><Result query={methods}><Table rows={items(methods.data)}
       columns={{ tipo: 'Tipo', marca: 'Marca', ultimos_digitos: 'Últimos dígitos', predeterminado: 'Predeterminado' }}
       actions={writable ? row => <><button onClick={() => save(methodsPath + '/' + row.id + '/predeterminado', 'PATCH', {})}>Establecer predeterminado</button>
         <button onClick={() => save(methodsPath + '/' + row.id, 'DELETE')}>Eliminar método</button></> : undefined} /></Result>
       {writable && <MethodForm onSaved={methods.refresh} />}
-    </section>
+    </section>}
     <section className="card"><h2>Planes de pago</h2><Result query={plans}><Table rows={items(plans.data)}
-      columns={{ nombre: 'Plan', numero_cuotas: 'Cuotas', descripcion: 'Descripción' }}
-      actions={authority && writable ? row => <button onClick={() => setEditPlan(row)}>Editar plan</button> : undefined} /></Result>
-      {authority && writable && <details open={editPlan ? true : undefined}><summary>{editPlan ? 'Editar plan de pago' : 'Crear plan de pago'}</summary>
+      columns={{ nombre: 'Plan', numero_cuotas: 'Cuotas', descripcion: 'Descripción', ...(canManagePlans ? { activo: 'Activo' } : {}) }}
+      actions={canManagePlans ? row => <button onClick={() => setEditPlan(row)}>Editar plan</button> : undefined} /></Result>
+      {canManagePlans && <details open={editPlan ? true : undefined}><summary>{editPlan ? 'Editar plan de pago' : 'Crear plan de pago'}</summary>
         {editPlan && <button onClick={() => setEditPlan(undefined)}>Nuevo plan</button>}
         <Form key={String(editPlan?.cod_plan ?? '')} fields={[
           ...(editPlan ? [] : [{ name: 'cod_plan', label: 'Código del plan' },
             { name: 'numero_cuotas', label: 'Número de cuotas', type: 'number', min: 1 }]),
           { name: 'nombre', label: 'Nombre del plan', example: 'Inscripción en dos cuotas', defaultValue: String(editPlan?.nombre ?? '') },
           { name: 'descripcion', label: 'Descripción del plan', example: 'Dos cuotas de Bs 150.00', optional: true, defaultValue: String(editPlan?.descripcion ?? '') },
-          ...(editPlan ? [{ name: 'activo', label: 'Plan activo', options: [['true', 'Sí'], ['false', 'No']] as [string, string][], defaultValue: 'true' }] : []),
+          ...(editPlan ? [{ name: 'activo', label: 'Plan activo', options: [['true', 'Sí'], ['false', 'No']] as [string, string][], defaultValue: String(editPlan.activo) }] : []),
         ]} busy={action.busy} submit="Guardar plan" onSubmit={data => save(editPlan ? plansPath + '/' + encodeURIComponent(String(editPlan.cod_plan)) : plansPath,
           editPlan ? 'PUT' : 'POST', fields(data, ['numero_cuotas'], ['activo']))} />
       </details>}
     </section>
-    <section className="card"><h2>Historial de transacciones</h2>
+    <section className="card payment-history"><h2>Historial de transacciones</h2>
       {authority && <Form fields={[{ name: 'usuario_ci', label: 'CI del titular', optional: true },
         { name: 'cod_convocatoria', label: 'Convocatoria', optional: true },
         { name: 'estado', label: 'Estado de transacción', example: 'Pagado', optional: true, options: ['PENDIENTE', 'PAGADO', 'FALLIDO', 'REEMBOLSADO'].map(value => [value, value]) }]}
         busy={false} submit="Filtrar pagos" onSubmit={data => setFilter(fields(data))} />}
-      <Result query={history}><Table rows={items(history.data)} columns={{ id: 'Transacción', cod_plan: 'Plan', monto_total: 'Monto (BOB)', monto_cobrado: 'Cobrado (BOB)', saldo_pendiente: 'Saldo (BOB)', estado: 'Estado' }}
-        actions={row => <><button onClick={() => setSelected(row)}>Ver cuotas</button>
+      <Result query={history}><Table rows={transactions} columns={{ id: 'Transacción',
+        ...(authority ? { titular: 'Titular', usuario_ci: 'CI del titular' } : {}),
+        convocatoria: 'Convocatoria', codigo_convocatoria: 'Código', cod_plan: 'Plan', monto_total: 'Monto (BOB)',
+        monto_cobrado: 'Cobrado (BOB)', saldo_pendiente: 'Saldo (BOB)', estado: 'Estado' }}
+        actions={row => <><button aria-expanded={current?.id === row.id} onClick={() => setSelected(current?.id === row.id ? undefined : row)}>
+          {current?.id === row.id ? 'Ocultar cuotas' : 'Ver cuotas'}</button>
           <button onClick={() => void action.run(async () => {
             setReceipt(await request<Row>(historyPath + '/' + row.id + '/comprobante'))
             dialog.current?.showModal()
           }, 'Comprobante consultado.')}>Ver comprobante</button></>} /></Result>
       {current && <section><h3>Cuotas de la transacción {String(current.id)}</h3>{items(current.cuotas).map(row =>
-        writable && current.usuario_ci === perfil?.ci
+        canPay && current.usuario_ci === perfil?.ci
           ? <Cuota key={String(row.id)} row={row} methods={items(methods.data)} refresh={refresh} hosted={config.data?.checkout} />
           : <p key={String(row.id)}>Cuota {String(row.numero_cuota)} · {String(row.estado)} · {String(row.monto)} BOB</p>)}</section>}
     </section>
-    <dialog ref={dialog} aria-labelledby="receipt-title"><h2 id="receipt-title">Comprobante de pago</h2>
-      {receipt && <dl>{Object.entries({ Referencia: receipt.stripe_payment_intent_id ?? receipt.id, Estado: receipt.estado, Plan: receipt.cod_plan,
-        'Monto (BOB)': receipt.monto_total, Fecha: receipt.fecha_pago }).map(([label, value]) =>
-        <div key={label}><dt>{label}</dt><dd>{String(value ?? '—')}</dd></div>)}</dl>}
-      <button onClick={() => window.print()}>Imprimir comprobante</button><form method="dialog"><button>Cerrar</button></form>
+    <dialog ref={dialog} className="receipt-dialog" aria-labelledby="receipt-title">
+      {receipt && <PaymentReceipt payment={receipt} />}
+      <form method="dialog" className="receipt-actions">
+        <button>Cerrar</button><button type="button" className="primary" onClick={() => window.print()}>Imprimir comprobante</button>
+      </form>
     </dialog>
   </>
 }

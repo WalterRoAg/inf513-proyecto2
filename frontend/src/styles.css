@@ -161,6 +161,27 @@ tr:last-child td { border-block-end: 0; }
 [role="alert"], [role="status"]:not(:empty) { border-inline-start: .18rem solid var(--accent); padding-inline-start: .6rem; margin: .5rem 0; }
 dialog { position: fixed; inset: 0; margin: auto; width: min(33rem, 90vw); padding: 1.4rem; border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--bg-surface); color: var(--text-primary); }
 dialog::backdrop { background: #09152cb3; }
+.user-editor { width: min(40rem, 92vw); max-height: 92dvh; }
+.field-error { color: var(--text-primary); font-weight: 600; }
+.receipt-dialog { width: min(48rem, calc(100vw - 1.5rem)); max-height: 92dvh; padding: 0; }
+.payment-receipt { padding: clamp(1rem, 4vw, 2rem); }
+.receipt-brand, .receipt-heading { display: flex; align-items: center; gap: 1rem; }
+.receipt-brand { border-bottom: 2px solid var(--accent); padding-bottom: .9rem; }
+.receipt-brand img { width: 3.25rem; height: auto; flex: none; }
+.receipt-brand strong { letter-spacing: .08em; color: var(--accent); }
+.receipt-brand p, .receipt-heading p { margin: .15rem 0 0; color: var(--text-secondary); }
+.receipt-heading { justify-content: space-between; flex-wrap: wrap; margin: 1.3rem 0; }
+.receipt-heading h2 { font: 700 clamp(1.5rem, 4vw, 2.15rem)/1.12 Georgia, serif; margin: 0; }
+.receipt-state { border: 1px solid currentColor; border-radius: .35rem; padding: .25rem .6rem; }
+.receipt-details, .receipt-amounts { display: grid; gap: .8rem 1rem; margin: 0; }
+.receipt-details { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.receipt-amounts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); margin-top: 1.2rem; padding: .9rem; border: 1px solid var(--border-color); border-radius: .4rem; }
+.payment-receipt dt { color: var(--text-secondary); font-size: .88em; }
+.payment-receipt dd { margin: .18rem 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.receipt-installments { margin-top: 1.1rem; overflow-x: auto; }
+.receipt-installments :is(th, td) { min-width: 0; padding: .45rem; }
+.payment-history td:last-child button { white-space: nowrap; }
+.receipt-actions { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin: 0; padding: .75rem 1rem; background: var(--bg-surface); border-top: 1px solid var(--border-color); }
 .chart { min-height: 250px; }
 @media (max-width: 54rem) {
   .shell.signed { grid-template-columns: minmax(0, 1fr); }
@@ -175,8 +196,15 @@ dialog::backdrop { background: #09152cb3; }
   :root[data-contrast="alto"] .access-identity { border-inline-end: 0; border-block-end: 1px solid var(--border-color); }
 }
 @media print {
-  body:has(#receipt-title):has(dialog[open]) header, body:has(dialog[open]) aside, body:has(dialog[open]) footer { display: none; }
-  main:has(dialog[open]) > :not(dialog) { display: none; }
-  dialog { position: static; width: 100%; }
-  dialog button { display: none; }
+  body:has(.receipt-dialog[open]) { background: #fff; overflow: visible; }
+  .shell:has(.receipt-dialog[open]) { display: block; min-height: 0; }
+  .shell:has(.receipt-dialog[open]) > :not(main),
+  :is(main, section):has(.receipt-dialog[open]) > :not(.receipt-dialog, :has(.receipt-dialog[open])),
+  .receipt-actions, .receipt-dialog::backdrop { display: none; }
+  :is(main, section):has(.receipt-dialog[open]), .receipt-dialog[open] { display: block; position: static; width: auto; min-height: 0; max-width: none; max-height: none; padding: 0; margin: 0; overflow: visible; }
+  section:has(.receipt-dialog[open]) { border: 0; background: transparent; }
+  .receipt-dialog[open] { border: 0; background: #fff; color: #152343; }
+  .payment-receipt { --accent: #163a73; --text-secondary: #384760; --border-color: #a8b3c7; padding: 0; }
+  .receipt-brand, .receipt-heading, .receipt-details > div, .receipt-amounts, .receipt-installments tr { break-inside: avoid; }
+  .receipt-installments { overflow: visible; }
 }

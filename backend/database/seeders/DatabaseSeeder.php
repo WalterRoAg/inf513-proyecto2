@@ -100,7 +100,8 @@ class DatabaseSeeder extends Seeder
         ] as $codigo => $titulo) {
             $original = base_path('../docs/normativa/'.$codigo.'.pdf');
             $fixture = database_path('seeders/fixtures/'.$codigo.'.pdf');
-            $pdf = file_get_contents(is_file($original) ? $original : $fixture);
+            $usaMuestra = !is_file($original);
+            $pdf = file_get_contents($usaMuestra ? $fixture : $original);
             if ($pdf === false || !str_starts_with($pdf, '%PDF-')) {
                 throw new RuntimeException('PDF inválido para '.$codigo);
             }
@@ -120,6 +121,7 @@ class DatabaseSeeder extends Seeder
 
             DB::table('documento_normativo')->insertOrIgnore([
                 'cod_documento' => $codigo, 'titulo' => $titulo, 'nombre_archivo' => $codigo.'.pdf',
+                'descripcion' => $usaMuestra ? 'Documento de demostración.' : null,
                 'ruta_archivo' => $ruta, 'sha256' => $sha, 'actualizado_por_ci' => '2000001',
             ]);
         }

@@ -15,6 +15,15 @@ function attemptKey(ci: string | undefined, kind: string, id: number) {
   return 'auxiliares:pago:' + JSON.stringify([apiUrl, ci, kind, id])
 }
 
+function newAttemptKey() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 export function hasPendingEnrollment(ci: string | undefined, id: number) {
   try { return Boolean(localStorage.getItem(attemptKey(ci, 'inscripcion', id))) }
   catch { return false }
@@ -49,7 +58,7 @@ function usePayment(kind: 'inscripcion' | 'cuota', id: number, onConfirmed: () =
             const stored = localStorage.getItem(storageKey)
             if (stored) attempt = JSON.parse(stored) as Attempt
             else if (payload) {
-              attempt = { key: crypto.randomUUID(), payload }
+              attempt = { key: newAttemptKey(), payload }
               localStorage.setItem(storageKey, JSON.stringify(attempt))
             } else throw new Error('Sin intento pendiente.')
           } catch {

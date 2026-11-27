@@ -32,9 +32,10 @@ class StripeService
     {
         $url = (string) config('stripe.checkout_return_url');
         $partes = parse_url($url);
+        $esTest = str_starts_with((string) config('stripe.secret'), 'sk_test_');
         $local = in_array($partes['host'] ?? null, ['localhost', '127.0.0.1'], true);
         abort_unless(filter_var($url, FILTER_VALIDATE_URL)
-            && (($partes['scheme'] ?? null) === 'https' || ($local && ($partes['scheme'] ?? null) === 'http'))
+            && (($partes['scheme'] ?? null) === 'https' || (($local || $esTest) && ($partes['scheme'] ?? null) === 'http'))
             && !isset($partes['user']) && !isset($partes['pass'])
             && !isset($partes['query']) && !isset($partes['fragment'])
             && str_ends_with($partes['path'] ?? '', '/pagos'), 409, 'Configure la URL de retorno de Stripe Checkout.');

@@ -29,7 +29,7 @@ class DocumentoNormativoController extends ApiController
     {
         $fila = DB::table('documento_normativo')->where('cod_documento', $codigo)->where('activo', true)->firstOrFail();
 
-        return $pdf->descargar('public', 'normativa', $fila->ruta_archivo, $fila->nombre_archivo);
+        return $pdf->descargar('public', 'normativa', $fila->ruta_archivo, $fila->nombre_archivo, $fila->sha256);
     }
 
     public function guardar(OperacionAcademicaRequest $request, ArchivosPdf $pdf, ?string $codigo = null)

@@ -12,7 +12,11 @@ class RankingService
     {
         return $consulta->whereExists(function (Builder $merito) {
             $merito->selectRaw('1')->from('merito')->whereColumn('merito.postulacion_id', 'postulacion.id');
-        })->whereRaw("
+        })->whereRaw("NOT EXISTS (
+            SELECT 1 FROM convocatoria c CROSS JOIN LATERAL jsonb_object_keys(c.baremo_meritos) b(rubro)
+            WHERE c.cod_convocatoria = postulacion.cod_convocatoria
+              AND NOT EXISTS (SELECT 1 FROM merito m WHERE m.postulacion_id = postulacion.id AND m.criterio = b.rubro)
+        )")->whereRaw("
             CASE WHEN EXISTS (
                 SELECT 1 FROM area_examen a WHERE a.cod_convocatoria = postulacion.cod_convocatoria AND a.sigla_cargo = postulacion.sigla_cargo
             ) THEN NOT EXISTS (
@@ -39,17 +43,18 @@ class RankingService
                     ->on('d.puntaje', '=', 'postulacion.puntaje_final');
             })
             ->join('usuario as u', 'u.ci', '=', 'postulacion.postulante_ci')
-            ->orderByDesc('puntaje_final')->orderByDesc('puntaje_examen')->orderByDesc('puntaje_meritos')
+            ->orderByDesc('puntaje_final')->orderByDesc('puntaje_examen')
             ->orderByRaw('d.prioridad ASC NULLS LAST')->orderBy('postulacion.id')
-            ->get(['postulacion.*', 'd.prioridad', 'u.nombres', 'u.apellidos']);
-        $grupos = $candidatos->groupBy(fn ($fila) => implode('|', [$fila->puntaje_final, $fila->puntaje_examen, $fila->puntaje_meritos]));
+            ->get(['postulacion.*', 'd.prioridad', 'd.nota_examen as nota_desempate', 'u.nombres', 'u.apellidos']);
+        $grupos = $candidatos->groupBy(fn ($fila) => implode('|', [$fila->puntaje_final, $fila->puntaje_examen]));
         $antes = 0;
 
         return $grupos->values()->map(function (Collection $filas) use (&$antes, $oferta) {
             $dentro = max(0, min($filas->count(), $oferta->plazas - $antes));
             $cruza = $dentro > 0 && $dentro < $filas->count();
             $prioridades = $filas->pluck('prioridad');
-            $resuelto = !$prioridades->containsStrict(null)
+            $notas = $filas->pluck('nota_desempate')->values();
+            $resuelto = $cruza && !$notas->containsStrict(null) && $notas[$dentro - 1] > $notas[$dentro] && !$prioridades->containsStrict(null)
                 && $prioridades->map(fn ($valor) => (int) $valor)->all() === range(1, $filas->count());
             foreach ($filas as $fila) {
                 $fila->posicion = ++$antes;
@@ -62,5 +67,20 @@ class RankingService
     public function pendiente(Collection $grupos): bool
     {
         return $grupos->contains(fn ($grupo) => $grupo->cruza && !$grupo->resuelto);
+    }
+
+    public function siguiente(Collection $grupos): ?object
+    {
+        foreach ($grupos as $grupo) {
+            if ($grupo->cruza && !$grupo->resuelto) {
+                return null;
+            }
+            $candidato = $grupo->filas->take($grupo->dentro)->first(fn ($fila) => !$fila->plaza_asignada);
+            if ($candidato) {
+                return $candidato;
+            }
+        }
+
+        return null;
     }
 }

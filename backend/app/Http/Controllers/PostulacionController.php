@@ -34,6 +34,8 @@ class PostulacionController extends ApiController
             $expediente->url_descarga = route('fase2.expediente.descargar', ['id' => $expediente->id], false);
         }
         $fila->requisitos = DB::table('evaluacion_requisito')->where('postulacion_id', $id)->orderBy('id')->get();
+        $fila->checklist = \App\Services\NormativaAcademica::checklist($id);
+        $fila->cumple_checklist = collect($fila->checklist)->every(fn ($r) => $r['cumple'] === true && trim((string) $r['observacion']) !== '');
         $fila->meritos = DB::table('merito')->where('postulacion_id', $id)->orderBy('id')->get();
         $fila->examenes = DB::table('examen')->where('postulacion_id', $id)->orderBy('id')->get();
         $fila->desempate = DB::table('desempate')->where('postulacion_id', $id)->first();

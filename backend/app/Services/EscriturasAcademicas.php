@@ -29,9 +29,11 @@ class EscriturasAcademicas
             if ($db->table('oferta')->where('cod_convocatoria', $codigo)->sum('plazas') > $plazas) {
                 abort(409, 'El cupo es menor que las plazas ofertadas.');
             }
-            if ($db->table('postulacion')->where('cod_convocatoria', $codigo)->groupBy('postulante_ci')
-                ->havingRaw('COUNT(*) > ?', [$maximo])->exists()) {
-                abort(409, 'El máximo es menor que las postulaciones registradas.');
+            $maximo = min(4, $maximo);
+            foreach (['PRESENCIAL', 'VIRTUAL'] as $modalidad) {
+                abort_if($db->table('postulacion')->where('cod_convocatoria', $codigo)
+                    ->whereIn('modalidad', [$modalidad, 'AMBAS'])->groupBy('postulante_ci')
+                    ->havingRaw('COUNT(*) > ?', [$maximo])->exists(), 409, 'El máximo es menor que las postulaciones por modalidad.');
             }
             $db->table('convocatoria')->where('cod_convocatoria', $codigo)
                 ->update(['plazas_totales' => $plazas, 'max_postulaciones' => $maximo]);
@@ -44,8 +46,8 @@ class EscriturasAcademicas
             $actual = $this->bloquearConvocatoria($db, $convocatoria);
             $clave = $this->oferta($convocatoria, $cargo);
             $oferta = $db->table('oferta')->where($clave)->lockForUpdate()->first();
-            $hoy = now('America/La_Paz')->toDateString();
-            if ($actual->estado !== 'ABIERTA' || $hoy < $actual->fecha_inicio || $hoy > $actual->fecha_fin || !$oferta || $oferta->plazas < 1) {
+            $vigente = NormativaAcademica::vigentes($db->table('convocatoria')->where('cod_convocatoria', $convocatoria))->exists();
+            if (!$vigente || !$oferta || $oferta->plazas < 1) {
                 abort(409, 'La oferta no está disponible para postular.');
             }
             if ($db->table('postulacion')->where($clave)->where('postulante_ci', $ci)->exists()) {

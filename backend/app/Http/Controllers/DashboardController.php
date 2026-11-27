@@ -45,11 +45,9 @@ class DashboardController extends ApiController
                 $evaluadas = $this->evaluadas($ambito, $usuario->ci);
                 $series['kpis'] = ['asignadas_total' => $total, 'pendientes_evaluar' => $total - $evaluadas, 'evaluadas' => $evaluadas];
             } else {
-                $hoy = now('America/La_Paz')->toDateString();
                 $series['kpis'] = [
                     'mis_postulaciones' => $total, 'mis_habilitadas' => $habilitados,
-                    'convocatorias_abiertas' => DB::table('convocatoria')->where('estado', 'ABIERTA')
-                        ->where('fecha_inicio', '<=', $hoy)->where('fecha_fin', '>=', $hoy)->count(),
+                    'convocatorias_abiertas' => \App\Services\NormativaAcademica::vigentes(DB::table('convocatoria'))->count(),
                 ];
             }
 

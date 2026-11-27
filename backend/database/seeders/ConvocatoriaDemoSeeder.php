@@ -48,23 +48,31 @@ class ConvocatoriaDemoSeeder extends Seeder
                 'LAB-SERV' => [2, ['practico' => 60, 'teorico' => 40]],
             ]],
         ] as [$sufijo, $titulo, $tipo, $plazas, $ofertas]) {
-            DB::transaction(function () use ($sufijo, $titulo, $tipo, $plazas, $ofertas): void {
-                $codigo = 'CONV-01-2026-'.$sufijo;
+          foreach (['01' => '15:30', '02' => '18:00'] as $numero => $cierre) {
+            DB::transaction(function () use ($numero, $cierre, $sufijo, $titulo, $tipo, $plazas, $ofertas): void {
+                $codigo = 'CONV-'.$numero.'-2026-'.$sufijo;
                 DB::table('convocatoria')->insertOrIgnore([
-                    'cod_convocatoria' => $codigo, 'titulo' => $titulo, 'tipo_auxiliatura' => $tipo,
+                    'cod_convocatoria' => $codigo, 'titulo' => ($numero === '01' ? $titulo : $titulo.' · 02/2026 (demo)'), 'tipo_auxiliatura' => $tipo,
                     'plazas_totales' => $plazas, 'costo_inscripcion' => '50.00', 'estado' => 'ABIERTA',
-                    'fecha_inicio' => '2026-01-01', 'fecha_fin' => '2026-12-31',
+                    'fecha_inicio' => '2026-01-01', 'fecha_fin' => '2026-12-31', 'hora_cierre' => $cierre,
+                    'ppa_minimo' => 60, 'semestre_minimo' => 3,
+                    'baremo_meritos' => json_encode(['PPA' => 40, 'MATERIA' => 30, 'ANTECEDENTES' => 20, 'FORMACION' => 10]),
                 ]);
+                DB::table('convocatoria')->where('cod_convocatoria', $codigo)->where('hora_cierre', '23:59:59.999999')
+                    ->update(['hora_cierre' => $cierre]);
                 DB::table('convocatoria')->where('cod_convocatoria', $codigo)->lockForUpdate()->first();
                 foreach ($ofertas as $sigla => [$cupo, $areas]) {
                     $clave = ['cod_convocatoria' => $codigo, 'sigla_cargo' => $sigla];
-                    DB::table('oferta')->insertOrIgnore($clave + ['plazas' => $cupo]);
+                    if (!DB::table('oferta')->where($clave)->exists()) {
+                        DB::table('oferta')->insert($clave + ['plazas' => $cupo]);
+                    }
                     DB::table('oferta')->where($clave)->lockForUpdate()->first();
                     foreach ($areas as $area => $peso) {
                         DB::table('area_examen')->insertOrIgnore($clave + compact('area', 'peso'));
                     }
                 }
             });
+          }
         }
     }
 }

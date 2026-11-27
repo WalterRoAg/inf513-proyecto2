@@ -11,16 +11,23 @@ const number = (name: string, label: string, min = 0): Field => ({ name, label, 
 
 export const states = ['BORRADOR', 'ABIERTA', 'CERRADA', 'CANCELADA', 'FINALIZADA']
 const types = ['DOCENCIA_ASIGNATURA', 'DOCENCIA_SALA_COMPUTO', 'LABORATORIO_SERVICIO']
+export const meritLabels: Record<string, string> = { PPA: 'Promedio académico', MATERIA: 'Rendimiento en la materia', ANTECEDENTES: 'Antecedentes de auxiliatura', FORMACION: 'Formación acreditada' }
+export function readMeritScale(value: unknown): Record<string, number> {
+  return typeof value === 'string' ? JSON.parse(value) as Record<string, number> : {}
+}
 const convocatoria: Field[] = [text('cod_convocatoria', 'Código'), text('titulo', 'Título'), text('gestion', 'Gestión', true),
   select('tipo_auxiliatura', 'Tipo de auxiliatura', types), select('estado', 'Estado', states),
   { name: 'fecha_inicio', label: 'Fecha inicial', type: 'date' }, { name: 'fecha_fin', label: 'Fecha final', type: 'date' },
-  number('plazas_totales', 'Plazas totales'), number('max_postulaciones', 'Máximo de postulaciones', 1),
+  { name: 'hora_cierre', label: 'Hora de cierre (Bolivia)', type: 'time', defaultValue: '23:59' },
+  { ...number('ppa_minimo', 'PPA mínimo'), max: 100, optional: true, example: '60.00' },
+  { ...number('semestre_minimo', 'Semestre mínimo', 1), max: 100, optional: true, example: '3' },
+  number('plazas_totales', 'Plazas totales'), { ...number('max_postulaciones', 'Máximo por modalidad', 1), max: 4 },
   number('costo_inscripcion', 'Costo de inscripción (BOB)')]
 const cargo: Field[] = [text('sigla', 'Sigla'), text('nombre', 'Nombre del cargo'), text('carrera_area', 'Carrera o área'),
   select('tipo_cargo', 'Tipo de cargo', ['ASIGNATURA', 'SALA_COMPUTO', 'LABORATORIO'])]
 
 function populate(schema: Field[], row?: Row) {
-  return row ? schema.slice(1).map(field => ({ ...field, defaultValue: String(row[field.name] ?? '') })) : schema
+  return row ? schema.slice(1).map(field => ({ ...field, defaultValue: field.type === 'time' ? String(row[field.name] ?? '').slice(0, 5) : String(row[field.name] ?? '') })) : schema
 }
 
 export function Convocatorias() {
@@ -51,7 +58,9 @@ export function Convocatorias() {
     {code && <Result query={detail}>{detail.data && <section className="card">
       <h2>{String(detail.data.titulo)}</h2>
       <p>Inscripción: {String(detail.data.costo_inscripcion)} BOB</p>
-      <Link to={'/postulaciones?convocatoria=' + encodeURIComponent(code)}>Postular</Link>
+      <p>Cierre: {String(detail.data.fecha_fin)} a las {String(detail.data.hora_cierre).slice(0, 5)} (hora de Bolivia)</p>
+      {detail.data.inscripcion_abierta ? <Link to={'/postulaciones?convocatoria=' + encodeURIComponent(code)}>Postular</Link>
+        : <p>Inscripciones cerradas o aún no iniciadas.</p>}
       {permission?.puede_escribir && <button onClick={() => setEdit(detail.data)}>Editar convocatoria</button>}
       {items(detail.data.ofertas).map(offer => {
         const path = '/convocatorias/' + encodeURIComponent(code) + '/ofertas/' + encodeURIComponent(String(offer.sigla_cargo))
@@ -79,9 +88,20 @@ export function Convocatorias() {
     {permission?.puede_escribir && <>
       <details className="card" open={edit ? true : undefined}><summary>{edit ? 'Editar convocatoria' : 'Nueva convocatoria'}</summary>
         {edit && <button onClick={() => setEdit(undefined)}>Nueva convocatoria</button>}
-        <Form key={String(edit?.cod_convocatoria ?? 'nueva')} fields={populate(convocatoria, edit)} busy={action.busy} submit="Guardar convocatoria"
-          onSubmit={data => send(edit ? '/convocatorias/' + encodeURIComponent(String(edit.cod_convocatoria)) : '/convocatorias', edit ? 'PUT' : 'POST',
-            fields(data, ['plazas_totales', 'max_postulaciones', 'costo_inscripcion']))} />
+        <Form key={String(edit?.cod_convocatoria ?? 'nueva')} fields={[...populate(convocatoria, edit),
+          ...Object.entries(meritLabels).map(([key, label]) => ({
+            ...number('baremo_' + key, 'Peso de ' + label + ' (%)', 0.01), optional: true, max: 100,
+            example: '25.00', defaultValue: String(readMeritScale(edit?.baremo_meritos)[key] ?? ''),
+          }))]} busy={action.busy} submit="Guardar convocatoria"
+          onSubmit={data => {
+            const baremo = Object.fromEntries(Object.keys(meritLabels).filter(key => data.get('baremo_' + key))
+              .map(key => [key, Number(data.get('baremo_' + key))]))
+            for (const key of Object.keys(meritLabels)) data.delete('baremo_' + key)
+            send(edit ? '/convocatorias/' + encodeURIComponent(String(edit.cod_convocatoria)) : '/convocatorias', edit ? 'PUT' : 'POST', {
+              ...fields(data, ['plazas_totales', 'max_postulaciones', 'costo_inscripcion', 'ppa_minimo', 'semestre_minimo']),
+              ...(Object.keys(baremo).length ? { baremo_meritos: baremo } : {}),
+            })
+          }} />
       </details>
       <details className="card" open={editCargo ? true : undefined}><summary>{editCargo ? 'Editar cargo' : 'Nuevo cargo'}</summary>
         {editCargo && <button onClick={() => setEditCargo(undefined)}>Nuevo cargo</button>}
@@ -118,7 +138,7 @@ export function Documentos() {
         { ...text('descripcion', 'Descripción', true), example: 'Requisitos para auxiliares de docencia', defaultValue: String(edit?.descripcion ?? '') },
         { name: 'archivo', label: 'Documento PDF', type: 'file', example: 'RES-021-2023.pdf' },
       ]} busy={action.busy} submit="Publicar PDF" onSubmit={data => void action.run(async () => {
-        validatePdf(data, 15)
+        validatePdf(data, 30)
         await request(edit ? '/documentos/' + encodeURIComponent(String(edit.cod_documento)) + '/actualizar' : '/documentos', 'POST', data)
         list.refresh()
       })} />

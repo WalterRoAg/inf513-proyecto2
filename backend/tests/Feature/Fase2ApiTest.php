@@ -19,6 +19,15 @@ class Fase2ApiTest extends TestCase
         $this->seed();
     }
 
+    protected function tearDown(): void
+    {
+        if ($this->app && getenv('FASE1_DB_DESECHABLE') === '1') {
+            DB::table('desempate')->delete();
+            DB::table('postulacion')->update(['decision_evaluacion' => null]);
+        }
+        parent::tearDown();
+    }
+
     public function test_usuario_mantiene_ci_y_mensajes_y_permiso(): void
     {
         $datos = [
@@ -132,9 +141,33 @@ class Fase2ApiTest extends TestCase
         $this->get($url)->assertUnauthorized();
     }
 
+    public function test_cierre_boliviano_y_pdf_normativo_de_mas_de_18_mib(): void
+    {
+        $this->convocatoria('FASE2-HORA', 1);
+        $this->oferta('FASE2-HORA', 'INF513', 1);
+        DB::table('convocatoria')->where('cod_convocatoria', 'FASE2-HORA')
+            ->update(['fecha_fin' => '2026-11-27', 'hora_cierre' => '15:30']);
+        $this->travelTo(\Carbon\Carbon::parse('2026-11-27 15:29:59', 'America/La_Paz'));
+        $this->getJson('/api/convocatorias/FASE2-HORA')->assertOk();
+        $this->travel(1)->seconds();
+        $this->getJson('/api/convocatorias/FASE2-HORA')->assertNotFound();
+        $this->como('postulante')->postular('FASE2-HORA')->assertConflict();
+
+        $this->como('decano');
+        $contenido = "%PDF-1.4\n".str_repeat(' ', 19 * 1024 * 1024)."\n%%EOF\n";
+        $ruta = '/api/documentos/RES-021-2023';
+        $this->post($ruta.'/actualizar', ['archivo' => UploadedFile::fake()->createWithContent('resolucion.pdf', $contenido)],
+            ['Accept' => 'application/json'])->assertOk();
+        $this->assertDatabaseHas('documento_normativo', ['cod_documento' => 'RES-021-2023', 'sha256' => hash('sha256', $contenido)]);
+        $this->get($ruta.'/descargar')->assertOk();
+    }
+
     public function test_evaluacion_ranking_desempate_y_adjudicacion_integrados(): void
     {
         $this->convocatoria('FASE2-RANKING', 1);
+        DB::table('convocatoria')->where('cod_convocatoria', 'FASE2-RANKING')->update([
+            'baremo_meritos' => '{"PPA":60,"MATERIA":40}', 'ppa_minimo' => 60, 'semestre_minimo' => 3,
+        ]);
         $this->oferta('FASE2-RANKING', 'INF513', 1);
         $segundoCi = $this->usuarioExtra();
         $primero = $this->postulacion('FASE2-RANKING', '4000001', 'PENDIENTE_PAGO');
@@ -142,24 +175,39 @@ class Fase2ApiTest extends TestCase
         $this->como('decano')->postJson('/api/evaluacion/asignar', [
             'postulacion_id' => $primero, 'evaluador_ci' => '3000001', 'tipo' => 'REQUISITOS',
         ])->assertCreated();
-        $this->postJson('/api/evaluacion/requisitos', ['postulacion_id' => $primero, 'requisito' => 'Carnet', 'cumple' => true])->assertConflict();
+        $requisito = ['requisito' => 'DOCUMENTACION', 'cumple' => true, 'observacion' => 'Expediente verificado.'];
+        $this->postJson('/api/evaluacion/requisitos', ['postulacion_id' => $primero] + $requisito)->assertConflict();
+        $this->patchJson('/api/evaluacion/postulaciones/'.$primero.'/habilitar', ['estado' => 'APROBADO'])->assertForbidden();
         DB::table('postulacion')->where('id', $primero)->update(['estado' => 'REGISTRADA']);
         foreach ([$primero, $segundo] as $id) {
-            $this->postJson('/api/evaluacion/requisitos', ['postulacion_id' => $id, 'requisito' => 'Carnet', 'cumple' => false])->assertCreated();
-            $this->patchJson('/api/evaluacion/postulaciones/'.$id.'/habilitar', ['estado' => 'HABILITADO'])->assertConflict();
-            $this->postJson('/api/evaluacion/requisitos', ['postulacion_id' => $id, 'requisito' => 'Carnet', 'cumple' => true])->assertCreated();
-            $this->patchJson('/api/evaluacion/postulaciones/'.$id.'/habilitar', ['estado' => 'HABILITADO'])->assertOk();
-            $this->postJson('/api/evaluacion/meritos', ['postulacion_id' => $id, 'criterio' => 'Experiencia', 'puntaje' => 80])->assertCreated();
+            $ruta = '/api/evaluacion/postulaciones/'.$id.'/habilitar';
+            $this->como('evaluador')->patchJson($ruta, ['estado' => 'APROBADO'])->assertStatus($id === $primero ? 409 : 403);
+            if ($id === $segundo) {
+                $this->como('decano')->postJson('/api/evaluacion/asignar', [
+                    'postulacion_id' => $id, 'evaluador_ci' => '3000001', 'tipo' => 'REQUISITOS',
+                ])->assertCreated();
+            }
+            $this->como('evaluador')->postJson('/api/evaluacion/requisitos', ['postulacion_id' => $id] + $requisito)->assertCreated();
+            $this->patchJson($ruta, ['estado' => 'APROBADO'])->assertConflict();
+            $this->patchJson($ruta, ['estado' => 'RECHAZADO', 'observacion' => 'Documentación pendiente.'])->assertOk()
+                ->assertJsonPath('data.estado', 'INHABILITADO');
+            foreach (array_keys(\App\Services\NormativaAcademica::REQUISITOS) as $codigo) {
+                $this->postJson('/api/evaluacion/requisitos', ['postulacion_id' => $id, 'requisito' => $codigo,
+                    'valor_verificado' => ['PPA' => 75.50, 'ANTIGUEDAD' => 4][$codigo] ?? null] + $requisito)->assertCreated();
+            }
+            $this->patchJson($ruta, ['estado' => 'APROBADO'])->assertOk()->assertJsonPath('data.decision_evaluacion', 'APROBADO');
+            $this->como('decano')->postJson('/api/evaluacion/meritos', ['postulacion_id' => $id, 'criterio' => 'PPA', 'puntaje' => 90])->assertCreated();
+            $this->postJson('/api/evaluacion/meritos', ['postulacion_id' => $id, 'criterio' => 'MATERIA', 'puntaje' => 65])->assertCreated();
             $resultado = $this->postJson('/api/evaluacion/examenes', ['postulacion_id' => $id, 'area' => 'general', 'puntaje' => 90])->assertCreated();
             self::assertEquals(86, $resultado->json('data.puntaje_final'));
-            self::assertEquals(2, $resultado->json('data.evaluacion_version'));
+            self::assertEquals(5, $resultado->json('data.evaluacion_version'));
         }
         $ranking = '/api/ranking/FASE2-RANKING';
         $this->getJson($ranking)->assertOk()->assertJsonPath('data.0.empate_estado', 'EMPATE_PENDIENTE');
         $this->postJson('/api/ranking/adjudicar', ['postulacion_id' => $primero, 'asignar' => true])->assertConflict();
         $this->postJson('/api/ranking/desempate', [
             'cod_convocatoria' => 'FASE2-RANKING', 'sigla_cargo' => 'INF513',
-            'postulaciones_ordenadas' => [$segundo, $primero], 'justificacion' => 'Acta de evaluación de desempate.',
+            'postulaciones_ordenadas' => [$primero, $segundo], 'notas_examen' => [70, 90], 'justificacion' => 'Acta de evaluación de desempate.',
         ])->assertOk()->assertJsonPath('data.0.postulacion_id', $segundo);
         $this->getJson($ranking)->assertJsonPath('data.0.candidatos.0.id', $segundo);
         $this->postJson('/api/ranking/adjudicar', ['postulacion_id' => $primero, 'asignar' => true])->assertConflict();
@@ -174,6 +222,7 @@ class Fase2ApiTest extends TestCase
         $this->postJson('/api/ranking/adjudicar', ['postulacion_id' => $segundo, 'asignar' => true])->assertConflict();
         $this->postJson('/api/evaluacion/examenes', ['postulacion_id' => $primero, 'area' => 'general', 'puntaje' => 100])->assertCreated();
         $this->getJson($ranking)->assertJsonPath('data.0.bloquea_adjudicacion', false)->assertJsonPath('data.0.candidatos.0.id', $primero);
+        $this->postJson('/api/ranking/adjudicar', ['postulacion_id' => $segundo, 'asignar' => true])->assertConflict();
     }
 
     public function test_adjuntos_y_publicacion_fallida_no_dejan_referencias_invalidas(): void
@@ -220,7 +269,8 @@ class Fase2ApiTest extends TestCase
         foreach (['MERITOS','escrito','practico'] as $tipo) {
             $this->postJson('/api/evaluacion/asignar', ['postulacion_id' => $id, 'evaluador_ci' => '3000001', 'tipo' => $tipo])->assertCreated();
         }
-        $this->como('evaluador')->postJson('/api/evaluacion/requisitos', ['postulacion_id' => $id, 'requisito' => 'Carnet', 'cumple' => true])->assertForbidden();
+        $this->como('evaluador')->postJson('/api/evaluacion/requisitos', ['postulacion_id' => $id, 'requisito' => 'DOCUMENTACION',
+            'cumple' => true, 'observacion' => 'Expediente verificado.'])->assertForbidden();
         $this->postJson('/api/evaluacion/meritos', ['postulacion_id' => $id, 'criterio' => 'Experiencia', 'puntaje' => 70])->assertCreated();
         $this->postJson('/api/evaluacion/examenes', ['postulacion_id' => $id, 'area' => 'escrito', 'puntaje' => 90])->assertCreated();
         $r = $this->postJson('/api/evaluacion/examenes', ['postulacion_id' => $id, 'area' => 'practico', 'puntaje' => 50])->assertCreated();

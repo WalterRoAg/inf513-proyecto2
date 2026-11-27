@@ -26,17 +26,24 @@ class RankingController extends ApiController
                     if ($visibles->has($fila->id)) {
                         return array_intersect_key((array) $fila, array_flip([
                             'id', 'posicion', 'postulante_ci', 'nombres', 'apellidos', 'puntaje_final', 'puntaje_examen', 'puntaje_meritos',
-                            'prioridad', 'evaluacion_version', 'estado', 'plaza_asignada',
+                            'prioridad', 'nota_desempate', 'evaluacion_version', 'estado', 'plaza_asignada', 'decision_evaluacion',
                         ]));
                     }
 
                     return $publica;
                 }));
 
+                $adjudicadas = DB::table('postulacion')->where(['cod_convocatoria' => $oferta->cod_convocatoria,
+                    'sigla_cargo' => $oferta->sigla_cargo, 'plaza_asignada' => true])->count();
+                $siguiente = $adjudicadas < $oferta->plazas ? $ranking->siguiente($grupos)?->id : null;
                 return [
                     'sigla_cargo' => $oferta->sigla_cargo, 'plazas' => $oferta->plazas, 'candidatos' => $filas->values(),
+                    'plazas_adjudicadas' => $adjudicadas,
                     'empate_estado' => $pendiente ? 'EMPATE_PENDIENTE' : ($grupos->contains('cruza', true) ? 'RESUELTO' : null),
                     'bloquea_adjudicacion' => $pendiente,
+                    'empate_candidatos' => $grupos->filter(fn ($grupo) => $grupo->cruza && !$grupo->resuelto)
+                        ->flatMap(fn ($grupo) => $grupo->filas->pluck('id'))->filter(fn ($id) => $visibles->has($id))->values(),
+                    'siguiente_postulacion_id' => $visibles->has($siguiente ?? 0) ? $siguiente : null,
                 ];
             });
 
@@ -49,18 +56,24 @@ class RankingController extends ApiController
         AccesoAcademico::permiso($request, AccesoAcademico::autoridad($request->user()));
         $datos = $request->validated();
         $ids = array_map('intval', $datos['postulaciones_ordenadas']);
+        abort_unless(count($ids) === count($datos['notas_examen']), 422, 'Registre una nota por cada postulante.');
+        $notas = array_combine($ids, $datos['notas_examen']);
+        arsort($notas, SORT_NUMERIC);
+        $ids = array_keys($notas);
 
-        return $this->mutar($request, 'DESEMPATE_REGISTRADO', function () use ($request, $ranking, $datos, $ids) {
+        return $this->mutar($request, 'DESEMPATE_REGISTRADO', function () use ($request, $ranking, $datos, $ids, $notas) {
             $oferta = $ranking->oferta($datos['cod_convocatoria'], $datos['sigla_cargo'], true);
             $grupo = $ranking->grupos($oferta)->first(fn ($grupo) => $grupo->filas->contains('id', $ids[0]));
-            abort_if(!$grupo || $grupo->filas->count() !== count($ids) || $grupo->filas->pluck('id')->diff($ids)->isNotEmpty(),
-                409, 'El orden debe incluir todo el grupo con los mismos puntajes.');
+            abort_if(!$grupo || !$grupo->cruza || $grupo->resuelto || $grupo->filas->contains('plaza_asignada', true)
+                || $grupo->filas->count() !== count($ids) || $grupo->filas->pluck('id')->diff($ids)->isNotEmpty(),
+                409, 'El nuevo examen debe incluir todo el grupo con empate pendiente en el corte.');
             DB::table('postulacion')->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
             $filas = $grupo->filas->keyBy('id');
 
             foreach ($ids as $indice => $id) {
                 DB::table('desempate')->updateOrInsert(['postulacion_id' => $id], [
                     'prioridad' => $indice + 1, 'puntaje' => $filas[$id]->puntaje_final,
+                    'nota_examen' => $notas[$id],
                     'evaluacion_version' => $filas[$id]->evaluacion_version,
                     'justificacion' => $datos['justificacion'], 'resuelto_por_ci' => $request->user()->ci, 'fecha' => now(),
                 ]);
@@ -85,9 +98,8 @@ class RankingController extends ApiController
                 $grupos = $ranking->grupos($oferta);
                 $grupo = $grupos->first(fn ($grupo) => $grupo->filas->contains('id', $fila->id));
                 abort_unless($grupo, 409, 'La postulación no tiene una evaluación completa y vigente.');
-                abort_if($ranking->pendiente($grupos), 409, 'Debe resolver el empate en el corte antes de adjudicar.');
-                abort_if($grupo->cruza && $grupo->filas->firstWhere('id', $fila->id)->prioridad > $grupo->dentro, 409,
-                    'La prioridad de desempate no alcanza una plaza en el corte.');
+                abort_unless($ranking->siguiente($grupos)?->id === $fila->id, 409,
+                    'Respete el orden de mérito y resuelva el empate del corte mediante un nuevo examen.');
                 abort_if(DB::table('postulacion')->where([
                     'cod_convocatoria' => $oferta->cod_convocatoria, 'sigla_cargo' => $oferta->sigla_cargo, 'plaza_asignada' => true,
                 ])->count() >= $oferta->plazas, 409, 'La oferta no tiene plazas disponibles.');

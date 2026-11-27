@@ -49,8 +49,12 @@ class OperacionAcademicaRequest extends FormRequest
             ],
             'fase2.expediente.adjuntar' => ['descripcion_expediente' => 'required|string|max:200', 'archivo' => 'required|file|mimes:pdf|max:5120'],
             'fase2.evaluacion.asignar' => ['postulacion_id' => 'required|integer|min:1', 'evaluador_ci' => 'required|string|max:20', 'tipo' => 'required|string|max:80'],
-            'fase2.evaluacion.requisito' => ['postulacion_id' => 'required|integer|min:1', 'requisito' => 'required|string|max:200', 'cumple' => 'required|boolean', 'observacion' => 'nullable|string'],
-            'fase2.evaluacion.habilitar' => ['estado' => 'required|in:HABILITADO,INHABILITADO', 'observacion' => 'nullable|string'],
+            'fase2.evaluacion.requisito' => ['postulacion_id' => 'required|integer|min:1',
+                'requisito' => ['required', Rule::in(array_keys(\App\Services\NormativaAcademica::REQUISITOS))],
+                'cumple' => 'required|boolean', 'observacion' => 'required|string|max:1000',
+                'valor_verificado' => 'nullable|numeric|between:0,100|decimal:0,2'],
+            'fase2.evaluacion.habilitar' => ['estado' => 'required|in:APROBADO,RECHAZADO',
+                'observacion' => 'required_if:estado,RECHAZADO|nullable|string|max:1000'],
             'fase2.evaluacion.merito', 'fase2.evaluacion.examen' => [
                 'postulacion_id' => 'required|integer|min:1', 'puntaje' => 'required|numeric|between:0,100|decimal:0,2', 'observacion' => 'nullable|string',
             ] + ($this->routeIs('fase2.evaluacion.merito') ? ['criterio' => 'required|string|max:200'] : ['area' => 'required|string|max:80']),
@@ -59,6 +63,8 @@ class OperacionAcademicaRequest extends FormRequest
                 'postulaciones_ordenadas' => 'required|array|list|min:2',
                 'postulaciones_ordenadas.*' => 'required|integer|min:1|distinct',
                 'justificacion' => 'required|string|min:10|max:500',
+                'notas_examen' => 'required|array|list|min:2',
+                'notas_examen.*' => 'required|numeric|between:0,100|decimal:0,2',
             ],
             'fase2.ranking.adjudicar' => ['postulacion_id' => 'required|integer|min:1', 'asignar' => 'required|boolean'],
             'fase2.visita.registrar' => ['ruta' => 'required|string|max:150', 'titulo' => 'nullable|string|max:100'],
@@ -103,7 +109,12 @@ class OperacionAcademicaRequest extends FormRequest
             'fecha_examen' => 'nullable|date_format:Y-m-d', 'fecha_resultados' => 'nullable|date_format:Y-m-d',
             'estado' => 'sometimes|in:BORRADOR,ABIERTA,CERRADA,CANCELADA,FINALIZADA',
             'plazas_totales' => 'required|integer|min:0|max:2147483647',
-            'max_postulaciones' => 'sometimes|integer|min:1|max:2147483647',
+            'max_postulaciones' => 'sometimes|integer|min:1|max:4',
+            'hora_cierre' => 'sometimes|required|date_format:H:i',
+            'ppa_minimo' => 'sometimes|required|numeric|between:0,100|decimal:0,2',
+            'semestre_minimo' => 'sometimes|required|integer|between:1,100',
+            'baremo_meritos' => ['sometimes', 'array:'.implode(',', array_keys(\App\Services\NormativaAcademica::RUBROS))],
+            'baremo_meritos.*' => 'required|numeric|between:0.01,100|decimal:0,2',
             'costo_inscripcion' => 'required|numeric|between:0,99999999.99|decimal:0,2',
         ];
     }
@@ -127,7 +138,7 @@ class OperacionAcademicaRequest extends FormRequest
             'cod_documento' => $crear ? ['required', 'string', 'max:30', 'regex:/\A[A-Za-z0-9_-]+\z/', 'unique:documento_normativo,cod_documento'] : 'prohibited',
             'titulo' => ($crear ? 'required' : 'sometimes|required').'|string|max:200',
             'descripcion' => 'nullable|string',
-            'archivo' => ($crear ? 'required' : 'nullable').'|file|mimes:pdf|max:15360',
+            'archivo' => ($crear ? 'required' : 'nullable').'|file|mimes:pdf|max:30720',
         ];
     }
 

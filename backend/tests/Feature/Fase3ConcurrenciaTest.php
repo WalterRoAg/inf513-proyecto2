@@ -67,8 +67,9 @@ class Fase3ConcurrenciaTest extends TestCase
     public function test_habilitacion_espera_la_transicion_de_inscripcion(): void
     {
         [$token, $metodo, $id] = $this->preparar();
-        $decano = Usuario::findOrFail('2000001')->createToken('prueba')->plainTextToken;
-        $r = $this->competir('PATCH', "/api/evaluacion/postulaciones/$id/habilitar", $decano, ['estado' => 'HABILITADO'],
+        $evaluador = Usuario::findOrFail('3000001')->createToken('prueba')->plainTextToken;
+        DB::table('asignacion_evaluador')->insert(['postulacion_id' => $id, 'evaluador_ci' => '3000001', 'tipo' => 'REQUISITOS']);
+        $r = $this->competir('PATCH', "/api/evaluacion/postulaciones/$id/habilitar", $evaluador, ['estado' => 'APROBADO'],
             fn () => $this->withToken($token)->postJson('/api/pagos/procesar', [
                 'postulacion_id' => $id, 'cod_plan' => 'PLAN-CONTADO', 'metodo_pago_id' => $metodo,
             ])->assertOk());

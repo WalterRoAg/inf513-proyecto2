@@ -20,7 +20,7 @@ class EsquemaTest extends TestCase
         $esquema = DB::selectOne('SELECT current_schema() AS nombre')->nombre;
         DB::statement('CREATE SCHEMA fase1_referencia');
         DB::statement('SET LOCAL search_path TO fase1_referencia');
-        DB::unprepared(file_get_contents(base_path('../database/schema_completo.sql')));
+        DB::unprepared(str_replace("\r\n", "\n", file_get_contents(base_path('../database/schema_completo.sql'))));
         DB::statement("SET LOCAL search_path TO \"$esquema\"");
 
         $catalogo = static function (string $namespace): array {
@@ -47,7 +47,7 @@ class EsquemaTest extends TestCase
             );
             $triggers = DB::select(
                 "SELECT t.tgname, replace(pg_get_triggerdef(t.oid),?||'.','') AS ddl,
-                        replace(pg_get_functiondef(t.tgfoid),?||'.','') AS cuerpo
+                        replace(replace(pg_get_functiondef(t.tgfoid),?||'.',''),chr(13),'') AS cuerpo
                    FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
                    JOIN pg_namespace n ON n.oid=c.relnamespace
                   WHERE n.nspname=? AND NOT t.tgisinternal ORDER BY t.tgname",
@@ -76,7 +76,8 @@ class EsquemaTest extends TestCase
         $this->assertDatabaseCount('menu_item', 9);
         $this->assertDatabaseCount('rol_menu', 38);
         $this->assertDatabaseCount('plan_pago', 2);
-        $this->assertDatabaseCount('convocatoria', 3);
+        $this->assertDatabaseCount('convocatoria', 6);
+        $this->assertDatabaseHas('oferta', ['cod_convocatoria' => 'CONV-02-2026-DOC', 'sigla_cargo' => 'INF513']);
         $this->assertDatabaseCount('documento_normativo', 3);
         self::assertGreaterThanOrEqual(20, DB::table('cargo')->count());
         $oferta = Oferta::query()->where('cod_convocatoria', 'CONV-01-2026-DOC')->where('sigla_cargo', 'INF513')->firstOrFail();

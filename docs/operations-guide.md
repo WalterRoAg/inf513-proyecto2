@@ -36,3 +36,11 @@ PostgreSQL mantiene los importes en BOB. Configure `STRIPE_CURRENCY` para la cue
 Pruebe una inscripción al contado, una inscripción en dos cuotas y el pago de la cuota restante. Use una tarjeta de prueba de Stripe. Si Stripe rechaza una tarjeta y mantiene la sesión abierta, puede probar otra en la misma sesión. Para comprobar la recuperación, regrese con **Volver** desde Checkout y verifique el mensaje de cancelación. Si la sesión sigue pendiente por una interrupción, use **Volver a verificar** o **Reanudar pago**. La obligación se libera cuando Stripe confirma la expiración sin cobrar. [Tarjetas de prueba de Stripe](https://docs.stripe.com/testing#cards).
 
 `STRIPE_MODE=simulated` mantiene el flujo local de las fases anteriores. También se usa la simulación si falta la clave secreta. El valor anterior `test` sigue disponible para las integraciones directas existentes. Los intentos reservados conservan su tipo de integración y su cotización.
+
+## Evaluación normativa
+
+La autoridad configura el cierre en hora boliviana, el PPA mínimo, el semestre mínimo y el baremo de cada convocatoria. Los pesos de los rubros deben sumar 100 %. Cada nota del rubro se registra sobre 100 y se multiplica por su peso. La evaluación conserva el 40 % de mérito y el 60 % de examen. Los pesos, mínimos y plazas de los seeders son valores demo. Coteje esos datos, fechas y ofertas con los documentos oficiales antes de abrir una convocatoria real. Las convocatorias previamente creadas pueden requerir configurar los mínimos y el baremo desde **Convocatorias**.
+
+Asigne la revisión de requisitos a un evaluador. Debe registrar el resultado y la evidencia de los cinco requisitos. Solo el evaluador con asignación de requisitos puede aprobar o rechazar. El rechazo requiere un motivo. Si persiste un empate en el corte tras comparar las notas de examen, la autoridad registra las notas del nuevo examen de todo el grupo. Se adjudica siguiendo el orden calculado por el sistema.
+
+La normativa admite PDF de hasta 30 MiB. En Docker, copie `backend/deploy/php/uploads.ini` a `/usr/local/etc/php/conf.d/zz-uploads.ini` al construir la imagen de PHP. En el servidor que recibe la subida, configure `client_max_body_size 35m;` si usa Nginx. Compruebe la configuración efectiva tras reconstruir. El límite de expedientes privados sigue siendo de 5 MiB.

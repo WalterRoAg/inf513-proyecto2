@@ -50,7 +50,7 @@ test('DECANO evalúa, resuelve el empate en el corte y revoca la plaza', async (
   await send(request, dean, 'POST', '/convocatorias', {
     cod_convocatoria: code, titulo: code, tipo_auxiliatura: 'DOCENCIA_ASIGNATURA',
     estado: 'ABIERTA', fecha_inicio: (year - 1) + '-01-01', fecha_fin: (year + 1) + '-12-31',
-    plazas_totales: 1, costo_inscripcion: 0,
+    plazas_totales: 1, costo_inscripcion: 0, ppa_minimo: 60, semestre_minimo: 3, baremo_meritos: { PPA: 100 },
   })
   await send(request, dean, 'POST', '/convocatorias/' + code + '/ofertas', { sigla_cargo: 'INF513', plazas: 1 })
   const ids: number[] = []
@@ -77,22 +77,30 @@ test('DECANO evalúa, resuelve el empate en el corte y revoca la plaza', async (
     await review.goto(base + 'evaluacion?seleccion=' + ids[1])
     await expect(review.getByRole('alert')).toBeVisible()
     await expect(review.getByRole('button', { name: 'Descargar expediente' })).toHaveCount(0)
+    const evaluatorToken = await token(request, 'evaluador')
+    await send(request, dean, 'POST', '/evaluacion/asignar', { postulacion_id: ids[1], evaluador_ci: '3000001', tipo: 'REQUISITOS' })
+    for (const id of ids) {
+      for (const requisito of ['PPA', 'ANTIGUEDAD', 'MATERIAS', 'ANTECEDENTES', 'DOCUMENTACION']) {
+        await send(request, evaluatorToken, 'POST', '/evaluacion/requisitos', {
+          postulacion_id: id, requisito, cumple: true, observacion: 'Evidencia verificada para la prueba',
+          valor_verificado: requisito === 'PPA' ? 75.5 : requisito === 'ANTIGUEDAD' ? 4 : null,
+        })
+      }
+      await review.goto(base + 'evaluacion?seleccion=' + id)
+      await review.getByRole('button', { name: 'Aprobar postulación' }).click()
+      await expect(review.getByText(/Decisión: APROBADO/)).toBeVisible()
+    }
   } finally { await evaluator.close() }
   for (const id of ids) {
     await page.goto(base + 'evaluacion?seleccion=' + id)
-    await page.getByLabel('Requisito', { exact: true }).fill('Documentación completa')
-    await page.getByLabel('Cumplimiento').selectOption('true')
-    const requirement = page.waitForResponse(res => res.url() === api + '/evaluacion/requisitos' && res.request().method() === 'POST')
-    await page.getByRole('button', { name: 'Guardar requisito' }).click()
-    expect((await requirement).status()).toBe(201)
     await expect(page.getByRole('cell', { name: 'Documentación completa' })).toBeVisible()
-    await page.getByRole('button', { name: 'Habilitar', exact: true }).click()
-    await page.getByLabel('Mérito', { exact: true }).fill('Trayectoria')
+    await expect(page.getByRole('button', { name: 'Aprobar postulación' })).toHaveCount(0)
+    await page.getByLabel('Mérito', { exact: true }).selectOption('PPA')
     await page.getByLabel('Nota de mérito').fill('80')
     const merit = page.waitForResponse(res => res.url() === api + '/evaluacion/meritos' && res.request().method() === 'POST')
     await page.getByRole('button', { name: 'Guardar mérito' }).click()
     expect((await merit).status()).toBe(201)
-    await expect(page.getByRole('cell', { name: 'Trayectoria', exact: true })).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'Promedio académico', exact: true })).toBeVisible()
     await page.getByLabel('Área de examen').selectOption('general')
     await page.getByLabel('Nota de examen').fill('90')
     await page.getByRole('button', { name: 'Guardar examen' }).click()
@@ -102,10 +110,10 @@ test('DECANO evalúa, resuelve el empate en el corte y revoca la plaza', async (
   await page.getByLabel('Convocatoria', { exact: true }).selectOption(code)
   await expect(page.getByText(/EMPATE_PENDIENTE/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Adjudicar plaza' }).first()).toBeDisabled()
-  await page.getByLabel('Prioridad 1').selectOption(String(ids[0]))
-  await page.getByLabel('Prioridad 2').selectOption(String(ids[1]))
+  await page.getByLabel('Nuevo examen · Postulación ' + ids[0]).fill('90')
+  await page.getByLabel('Nuevo examen · Postulación ' + ids[1]).fill('80')
   await page.getByLabel('Justificación').fill('Criterio documentado de desempate')
-  await page.getByRole('button', { name: 'Registrar desempate' }).click()
+  await page.getByRole('button', { name: 'Registrar nuevo examen' }).click()
   await expect(page.getByText(/RESUELTO/)).toBeVisible()
   await page.getByRole('button', { name: 'Adjudicar plaza' }).first().click()
   await expect(page.getByRole('cell', { name: 'GANADOR', exact: true })).toBeVisible()

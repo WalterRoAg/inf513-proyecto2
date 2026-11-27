@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\OperacionAcademicaRequest;
 use App\Policies\AccesoAcademico;
 use App\Services\EscriturasAcademicas;
+use App\Services\NormativaAcademica;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -49,7 +50,23 @@ class EvaluacionController extends ApiController
             $fila = $this->bloquearPostulacion($datos['postulacion_id']);
             $this->autorizar($request, $fila->id, ['REQUISITOS']);
             $this->verificarPago($fila);
+            $this->verificarDecisionEditable($fila);
+            if ($datos['cumple'] && in_array($datos['requisito'], ['PPA', 'ANTIGUEDAD'], true)) {
+                $valor = $datos['valor_verificado'] ?? null;
+                $campo = $datos['requisito'] === 'PPA' ? 'ppa_minimo' : 'semestre_minimo';
+                $minimo = DB::table('convocatoria')->where('cod_convocatoria', $fila->cod_convocatoria)->value($campo);
+                abort_if($minimo === null, 409, 'Configure el mínimo académico de la convocatoria.');
+                if ($valor === null || $valor < $minimo || ($campo === 'semestre_minimo' && floor((float) $valor) !== (float) $valor)) {
+                    throw ValidationException::withMessages(['valor_verificado' => 'Indique un valor verificado que cumpla el mínimo académico.']);
+                }
+            }
             $id = DB::table('evaluacion_requisito')->insertGetId($datos + ['evaluador_ci' => $request->user()->ci]);
+            if ($fila->decision_evaluacion === 'APROBADO' && !$datos['cumple']) {
+                DB::table('postulacion')->where('id', $fila->id)->update([
+                    'estado' => 'INHABILITADO', 'decision_evaluacion' => null, 'decision_evaluador_ci' => null,
+                    'evaluacion_version' => DB::raw('evaluacion_version + 1'),
+                ]);
+            }
 
             return $this->ok(DB::table('evaluacion_requisito')->where('id', $id)->first(), status: 201);
         });
@@ -57,19 +74,24 @@ class EvaluacionController extends ApiController
 
     public function habilitar(OperacionAcademicaRequest $request, int $id)
     {
-        AccesoAcademico::permiso($request, AccesoAcademico::autoridad($request->user()));
+        AccesoAcademico::permiso($request, $request->user()->cod_rol === 'EVALUADOR');
         $datos = $request->validated();
 
-        return $this->mutar($request, 'HABILITACION_ACTUALIZADA', function () use ($datos, $id) {
+        return $this->mutar($request, $datos['estado'] === 'APROBADO' ? 'POSTULACION_APROBADA' : 'POSTULACION_RECHAZADA', function () use ($request, $datos, $id) {
             $fila = $this->bloquearPostulacion($id);
+            $this->autorizar($request, $id, ['REQUISITOS']);
             $this->verificarPago($fila);
-            abort_if($fila->estado === 'GANADOR', 409, 'No puede cambiar la habilitación de una postulación ganadora.');
-            if ($datos['estado'] === 'HABILITADO') {
-                $ultimos = DB::table('evaluacion_requisito')->where('postulacion_id', $id)
-                    ->selectRaw('DISTINCT ON (requisito) cumple')->orderBy('requisito')->orderByDesc('fecha')->orderByDesc('id')->pluck('cumple');
-                abort_if($ultimos->isEmpty() || $ultimos->contains(false), 409, 'La postulación tiene requisitos pendientes o incumplidos.');
+            $this->verificarDecisionEditable($fila);
+            $aprobar = $datos['estado'] === 'APROBADO';
+            if ($aprobar) {
+                abort_if(collect(NormativaAcademica::checklist($id))->contains(fn ($r) => $r['cumple'] !== true
+                    || trim((string) $r['observacion']) === ''), 409, 'La postulación tiene requisitos pendientes o incumplidos.');
             }
-            DB::table('postulacion')->where('id', $id)->update($datos);
+            DB::table('postulacion')->where('id', $id)->update([
+                'estado' => $aprobar ? 'HABILITADO' : 'INHABILITADO',
+                'decision_evaluacion' => $datos['estado'], 'decision_evaluador_ci' => $request->user()->ci,
+                'observacion' => $datos['observacion'] ?? null, 'evaluacion_version' => DB::raw('evaluacion_version + 1'),
+            ]);
 
             return $this->ok(DB::table('postulacion')->where('id', $id)->first());
         });
@@ -92,6 +114,13 @@ class EvaluacionController extends ApiController
                     throw ValidationException::withMessages(['area' => 'El área de examen no está habilitada para esta oferta.']);
                 }
                 $entidad = $examen ? 'examen' : 'merito';
+                if (!$examen) {
+                    $baremo = json_decode($db->table('convocatoria')->where('cod_convocatoria', $fila->cod_convocatoria)->value('baremo_meritos'), true);
+                    abort_if(!$baremo && $fila->decision_evaluacion === 'APROBADO', 409, 'Configure el baremo de méritos de la convocatoria.');
+                    if ($baremo && !isset($baremo[$datos['criterio']])) {
+                        throw ValidationException::withMessages(['criterio' => 'Seleccione un rubro del baremo vigente.']);
+                    }
+                }
                 $notaId = $db->table($entidad)->insertGetId($datos + ['evaluador_ci' => $request->user()->ci]);
                 \App\Support\Auditoria::registrar($request, $examen ? 'EXAMEN_CALIFICADO' : 'MERITO_CALIFICADO',
                     $request->user()->ci, entidad: $entidad, entidadId: (string) $notaId);
@@ -118,6 +147,13 @@ class EvaluacionController extends ApiController
     private function verificarPago(object $fila): void
     {
         abort_if($fila->estado === 'PENDIENTE_PAGO', 409, 'El postulante aún no ha completado el pago de inscripción.');
+    }
+
+    private function verificarDecisionEditable(object $fila): void
+    {
+        abort_if(DB::table('postulacion')->where('cod_convocatoria', $fila->cod_convocatoria)
+            ->where('sigla_cargo', $fila->sigla_cargo)->where('plaza_asignada', true)->exists(),
+            409, 'La oferta ya tiene plazas adjudicadas.');
     }
 
     private function autorizar(Request $request, int $id, ?array $tipos = null): void

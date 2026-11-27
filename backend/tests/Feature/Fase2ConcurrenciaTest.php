@@ -106,7 +106,7 @@ class Fase2ConcurrenciaTest extends TestCase
         $this->notas($b, 80, 90);
         $r = $this->competir('/api/ranking/desempate', 'POST', $decano, [
             'cod_convocatoria' => 'FASE2-RACE', 'sigla_cargo' => 'INF513',
-            'postulaciones_ordenadas' => [$a, $b], 'justificacion' => 'Acta de desempate de prueba.',
+            'postulaciones_ordenadas' => [$a, $b], 'notas_examen' => [81, 80], 'justificacion' => 'Acta de desempate de prueba.',
         ], function () use ($a, $decano) {
             $this->withToken($decano)->postJson('/api/evaluacion/examenes', ['postulacion_id' => $a, 'area' => 'general', 'puntaje' => 100])
                 ->assertCreated();
@@ -128,9 +128,15 @@ class Fase2ConcurrenciaTest extends TestCase
         $this->oferta('INF513', 1);
         $id = $this->postulacion('4000001', 'REGISTRADA');
         $decano = $this->token('2000001');
-        $datos = ['postulacion_id' => $id, 'requisito' => 'Carnet', 'cumple' => true];
-        $this->withToken($decano)->postJson('/api/evaluacion/requisitos', $datos)->assertCreated();
-        $r = $this->competir('/api/evaluacion/postulaciones/'.$id.'/habilitar', 'PATCH', $decano, ['estado' => 'HABILITADO'],
+        $evaluador = $this->token('3000001');
+        DB::table('convocatoria')->where('cod_convocatoria', 'FASE2-RACE')->update(['ppa_minimo' => 60, 'semestre_minimo' => 3]);
+        DB::table('asignacion_evaluador')->insert(['postulacion_id' => $id, 'evaluador_ci' => '3000001', 'tipo' => 'REQUISITOS']);
+        $datos = ['postulacion_id' => $id, 'requisito' => 'DOCUMENTACION', 'cumple' => true, 'observacion' => 'Expediente verificado.'];
+        foreach (array_keys(\App\Services\NormativaAcademica::REQUISITOS) as $codigo) {
+            $this->withToken($decano)->postJson('/api/evaluacion/requisitos', ['requisito' => $codigo,
+                'valor_verificado' => ['PPA' => 75.50, 'ANTIGUEDAD' => 4][$codigo] ?? null] + $datos)->assertCreated();
+        }
+        $r = $this->competir('/api/evaluacion/postulaciones/'.$id.'/habilitar', 'PATCH', $evaluador, ['estado' => 'APROBADO'],
             function () use ($datos) {
                 $this->postJson('/api/evaluacion/requisitos', ['cumple' => false] + $datos)->assertCreated();
             });

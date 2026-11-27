@@ -20,8 +20,7 @@ class BusquedaController extends ApiController
 
         $convocatorias = DB::table('convocatoria')->select('cod_convocatoria', 'titulo', 'estado');
         if (!AccesoAcademico::menu($usuario, 'MENU_CONVOCATORIAS')) {
-            $hoy = now('America/La_Paz')->toDateString();
-            $convocatorias->where('estado', 'ABIERTA')->where('fecha_inicio', '<=', $hoy)->where('fecha_fin', '>=', $hoy);
+            \App\Services\NormativaAcademica::vigentes($convocatorias);
         }
         $postulaciones = AccesoAcademico::postulaciones($usuario)
             ->select('postulacion.id', 'cod_convocatoria', 'sigla_cargo', 'estado');

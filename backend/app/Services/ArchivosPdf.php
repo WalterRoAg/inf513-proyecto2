@@ -41,17 +41,15 @@ class ArchivosPdf
         $flujo = $storage->readStream($ruta);
         abort_unless(is_resource($flujo), 404);
         try {
-            $maximo = $disco === 'local' ? 5 * 1024 * 1024 : 15 * 1024 * 1024;
+            $maximo = $disco === 'local' ? 5 * 1024 * 1024 : 30 * 1024 * 1024;
             $bytes = stream_get_contents($flujo, $maximo + 1);
         } finally {
             fclose($flujo);
         }
         abort_if($bytes === false || strlen($bytes) > $maximo, 409, 'El archivo no está disponible para la descarga.');
-        if ($disco === 'local') {
-            if (!is_string($sha256) || !hash_equals($sha256, hash('sha256', $bytes))) {
-                Log::warning('Se bloqueó una descarga de expediente por integridad.');
-                abort(409, 'El expediente no superó la verificación de integridad.');
-            }
+        if (!is_string($sha256) || !hash_equals($sha256, hash('sha256', $bytes))) {
+            Log::warning('Se bloqueó una descarga de PDF por integridad.');
+            abort(409, 'El documento no superó la verificación de integridad.');
         }
 
         return response($bytes, 200, [

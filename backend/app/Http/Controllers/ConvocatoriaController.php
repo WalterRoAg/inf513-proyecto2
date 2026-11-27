@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\OperacionAcademicaRequest;
 use App\Policies\AccesoAcademico;
 use App\Services\EscriturasAcademicas;
+use App\Services\NormativaAcademica;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -20,6 +21,9 @@ class ConvocatoriaController extends ApiController
         $consulta = $this->consulta($request)->where($datos)
             ->select('convocatoria.*')
             ->selectSub(DB::table('oferta')->selectRaw('count(*)')->whereColumn('oferta.cod_convocatoria', 'convocatoria.cod_convocatoria'), 'ofertas_count');
+        if ($request->boolean('vigente')) {
+            NormativaAcademica::vigentes($consulta);
+        }
         if ($request->user()) {
             $consulta->selectSub(DB::table('postulacion')->selectRaw('count(*)')->whereColumn('postulacion.cod_convocatoria', 'convocatoria.cod_convocatoria'), 'postulaciones_count');
         }
@@ -30,6 +34,7 @@ class ConvocatoriaController extends ApiController
     public function show(Request $request, string $codigo)
     {
         $convocatoria = $this->consulta($request)->where('cod_convocatoria', $codigo)->firstOrFail();
+        $convocatoria->inscripcion_abierta = NormativaAcademica::vigentes(DB::table('convocatoria')->where('cod_convocatoria', $codigo))->exists();
         $convocatoria->ofertas = DB::table('oferta')->where('cod_convocatoria', $codigo)->orderBy('sigla_cargo')->get();
         $areas = DB::table('area_examen')->where('cod_convocatoria', $codigo)->orderBy('area')->get()->groupBy('sigla_cargo');
         $cargos = DB::table('cargo')->whereIn('sigla', $convocatoria->ofertas->pluck('sigla_cargo'))->get()->keyBy('sigla');
@@ -44,12 +49,29 @@ class ConvocatoriaController extends ApiController
     public function guardar(OperacionAcademicaRequest $request, EscriturasAcademicas $escrituras, ?string $codigo = null)
     {
         $datos = $request->validated();
+        if (isset($datos['baremo_meritos'])) {
+            if (array_sum(array_map(fn ($peso) => (int) round($peso * 100), $datos['baremo_meritos'])) !== 10000) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['baremo_meritos' => 'Los pesos del baremo deben sumar 100 %.']);
+            }
+            $datos['baremo_meritos'] = json_encode($datos['baremo_meritos'], JSON_THROW_ON_ERROR);
+        }
 
         return $this->mutar($request, 'CONVOCATORIA_GUARDADA', function () use ($escrituras, $codigo, $datos) {
             if ($codigo === null) {
                 DB::table('convocatoria')->insert($datos);
             } else {
                 $actual = DB::table('convocatoria')->where('cod_convocatoria', $codigo)->lockForUpdate()->firstOrFail();
+                if (collect(['ppa_minimo', 'semestre_minimo'])->contains(fn ($campo) =>
+                    isset($datos[$campo]) && ($actual->{$campo} === null || $datos[$campo] != $actual->{$campo}))) {
+                    DB::table('oferta')->where('cod_convocatoria', $codigo)->orderBy('sigla_cargo')->lockForUpdate()->get();
+                    abort_if(DB::table('postulacion')->where('cod_convocatoria', $codigo)->where('decision_evaluacion', 'APROBADO')->exists(),
+                        409, 'No se pueden cambiar los mínimos después de aprobar postulaciones.');
+                }
+                if (isset($datos['baremo_meritos']) && json_decode($datos['baremo_meritos'], true) != json_decode($actual->baremo_meritos, true)) {
+                    DB::table('oferta')->where('cod_convocatoria', $codigo)->orderBy('sigla_cargo')->lockForUpdate()->get();
+                    abort_if(DB::table('merito')->join('postulacion', 'postulacion.id', '=', 'merito.postulacion_id')
+                        ->where('postulacion.cod_convocatoria', $codigo)->exists(), 409, 'El baremo ya tiene méritos registrados.');
+                }
                 $escrituras->actualizarLimites($codigo, $datos['plazas_totales'], $datos['max_postulaciones'] ?? $actual->max_postulaciones);
                 DB::table('convocatoria')->where('cod_convocatoria', $codigo)->update($datos);
             }
@@ -113,8 +135,7 @@ class ConvocatoriaController extends ApiController
 
             return $consulta;
         }
-        $hoy = now('America/La_Paz')->toDateString();
 
-        return $consulta->where('estado', 'ABIERTA')->where('fecha_inicio', '<=', $hoy)->where('fecha_fin', '>=', $hoy);
+        return NormativaAcademica::vigentes($consulta);
     }
 }
